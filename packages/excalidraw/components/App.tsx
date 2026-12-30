@@ -1,35 +1,22 @@
 import clsx from "clsx";
 import throttle from "lodash.throttle";
-import React, { useContext } from "react";
+import React from "react";
 import { flushSync } from "react-dom";
-import rough from "roughjs/bin/rough";
+import { rough } from "@excalidraw/sloppy";
 import { nanoid } from "nanoid";
 
-import {
-  clamp,
-  pointFrom,
-  pointDistance,
-  vector,
-  pointRotateRads,
-  vectorFromPoint,
-  vectorSubtract,
-  vectorDot,
-  vectorNormalize,
-} from "@excalidraw/math";
+import { clamp, pointFrom, pointDistance } from "@excalidraw/math";
 
 import {
-  COLOR_PALETTE,
   CODES,
   shouldResizeFromCenter,
   shouldMaintainAspectRatio,
   shouldRotateWithDiscreteAngle,
   isArrowKey,
   KEYS,
-  APP_NAME,
   CURSOR_TYPE,
   DEFAULT_STROKE_STREAMLINE,
   DEFAULT_STROKE_STREAMLINE_PRECISE,
-  DEFAULT_TRANSFORM_HANDLE_SPACING,
   DRAGGING_THRESHOLD,
   ELEMENT_SHIFT_TRANSLATE_AMOUNT,
   ELEMENT_TRANSLATE_AMOUNT,
@@ -45,7 +32,6 @@ import {
   SCROLL_TIMEOUT,
   TAP_TWICE_TIMEOUT,
   THEME,
-  TOUCH_CTX_MENU_TIMEOUT,
   YOUTUBE_STATES,
   POINTER_EVENTS,
   TOOL_TYPE,
@@ -70,9 +56,7 @@ import {
   viewportCoordsToSceneCoords,
   wrapEvent,
   updateObject,
-  updateActiveTool,
   isTransparent,
-  muteFSAbortError,
   isTestEnv,
   isDevEnv,
   updateStable,
@@ -95,24 +79,24 @@ import {
   deriveStylesPanelMode,
   isIOS,
   isBrave,
-  isSafari,
   type EditorInterface,
   type StylesPanelMode,
   loadDesktopUIModePreference,
   setDesktopUIMode,
-  isSelectionLikeTool,
   oneOf,
   getStrokeWidthByKey,
 } from "@excalidraw/common";
 
 import {
-  getObservedAppState,
   getCommonBounds,
-  getElementAbsoluteCoords,
   bindOrUnbindBindingElements,
+  getElbowDragEnclosingIds,
   getHoveredElementForBinding,
   isBindingEnabled,
   updateBoundElements,
+  getFrameArrowIdsToReattach,
+  isBoundToElementNotIn,
+  moveFrameArrows,
   LinearElementEditor,
   newElementWith,
   newFrameElement,
@@ -144,6 +128,7 @@ import {
   isMagicFrameElement,
   isTextBindableContainer,
   isElbowArrow,
+  isEllipseArcElement,
   isBindableElement,
   isTextElement,
   isStickyNoteElement,
@@ -154,6 +139,9 @@ import {
   getCornerRadius,
   isPathALoop,
   createSrcDoc,
+  injectIframeElementCSP,
+  IFRAME_ELEMENT_CSP,
+  IFRAME_ELEMENT_PERMISSIONS_POLICY,
   embeddableURLValidator,
   getEmbedLink,
   getInitializedImageElements,
@@ -161,66 +149,45 @@ import {
   updateImageCache as _updateImageCache,
   getBoundTextElement,
   getContainerCenter,
-  getContainerElement,
   getColorUpdate,
   getStickyNoteMinSize,
   isValidTextContainer,
-  redrawTextBoundingBox,
   hasBoundingBox,
-  getCommonFrameId,
-  getFrameChildren,
   getFrameChildrenInsertionIndex,
   isCursorInFrame,
+  isFrameClippable,
   addElementsToFrame,
   replaceAllElementsInFrame,
+  removeArrowsWithoutEndInFrame,
   removeElementsFromFrame,
   getElementsInResizingFrame,
   getElementsInNewFrame,
   getContainingFrame,
   elementOverlapsWithFrame,
   updateFrameMembershipOfSelectedElements,
-  isElementInFrame,
   getFrameLikeTitle,
   getElementsOverlappingFrame,
   hitElementBoundText,
-  hitElementBoundingBoxOnly,
   hitElementItself,
-  cropElement,
   isElementLink,
   isMeasureTextSupported,
   getMinTextElementWidth,
   ShapeCache,
   resolveElementRenderState,
   getRenderElementWithPositionOverride,
-  editGroupForSelectedElement,
-  getElementsInGroup,
   getSelectedGroupIdForElement,
   getSelectedGroupIds,
-  isElementInGroup,
-  isSelectedViaGroup,
-  selectGroupsForSelectedElements,
   syncInvalidIndices,
   excludeElementsInFramesFromSelection,
-  getSelectionStateForElements,
   makeNextSelectedElementIds,
-  getResizeOffsetXY,
-  getResizeArrowDirection,
-  transformElements,
   getCursorForResizingElement,
-  getElementWithTransformHandleType,
-  getTransformHandleTypeFromCoords,
   dragNewElement,
-  dragSelectedElements,
   getDragOffsetXY,
   Scene,
-  Store,
-  CaptureUpdateAction,
   type ElementUpdate,
   hitElementBoundingBox,
   isLineElement,
   isSimpleArrow,
-  StoreDelta,
-  type ApplyToOptions,
   positionElementsOnGrid,
   calculateFixedPointForNonElbowArrowBinding,
   bindOrUnbindBindingElement,
@@ -231,14 +198,22 @@ import {
   getSnapOutlineMidPoint,
   handleFocusPointDrag,
   handleFocusPointHover,
-  handleFocusPointPointerDown,
   handleFocusPointPointerUp,
   maybeHandleArrowPointlikeDrag,
-  getUncroppedWidthAndHeight,
   isEligibleFrameChildType,
   getBindingStrategyForDraggingBindingElementEndpoints,
   isNonDeletedElement,
 } from "@excalidraw/element";
+
+import { History } from "@excalidraw/history";
+
+import { Store, StoreDelta } from "@excalidraw/history";
+
+import { CaptureUpdateAction } from "@excalidraw/history";
+
+import { getObservedAppState } from "@excalidraw/history";
+
+import { type ApplyToOptions } from "@excalidraw/history";
 
 import type { GlobalPoint, LocalPoint } from "@excalidraw/math";
 
@@ -268,67 +243,33 @@ import type {
   ExcalidrawBindableElement,
 } from "@excalidraw/element/types";
 
-import type { TransformHandleDirection } from "@excalidraw/element";
+import type {
+  RenderEnvironment,
+  TransformHandleDirection,
+} from "@excalidraw/element";
 
 import type { Mutable, ValueOf } from "@excalidraw/common/utility-types";
 
-import {
-  actionAddToLibrary,
-  actionBringForward,
-  actionBringToFront,
-  actionCopy,
-  actionCopyAsPng,
-  actionCopyAsSvg,
-  copyText,
-  actionCopyStyles,
-  actionCut,
-  actionDeleteSelected,
-  actionDuplicateSelection,
-  actionFinalize,
-  actionFlipHorizontal,
-  actionFlipVertical,
-  actionGroup,
-  actionPasteStyles,
-  actionSelectAll,
-  actionSendBackward,
-  actionSendToBack,
-  actionToggleGridMode,
-  actionToggleStats,
-  actionToggleZenMode,
-  actionUnbindText,
-  actionBindText,
-  actionUngroup,
-  actionLink,
-  actionToggleElementLock,
-  actionToggleLinearEditor,
-  actionToggleObjectsSnapMode,
-  actionToggleArrowBinding,
-  actionToggleMidpointSnapping,
-  actionToggleCropEditor,
-} from "../actions";
-import { actionWrapTextInContainer } from "../actions/actionBoundText";
-import { actionPaste } from "../actions/actionClipboard";
-import { actionCopyElementLink } from "../actions/actionElementLink";
-import { actionUnlockAllElements } from "../actions/actionElementLock";
-import {
-  actionRemoveAllElementsFromFrame,
-  actionSelectAllElementsInFrame,
-  actionWrapSelectionInFrame,
-} from "../actions/actionFrame";
+import type { RoughCanvas } from "@excalidraw/sloppy";
+
+import { actionFinalize, actionToggleLinearEditor } from "../actions";
 import { createRedoAction, createUndoAction } from "../actions/actionHistory";
-import { actionTextAutoResize } from "../actions/actionTextAutoResize";
-import { actionToggleViewMode } from "../actions/actionToggleViewMode";
 import { ActionManager } from "../actions/manager";
 import { actions } from "../actions/register";
 import { getShortcutFromShortcutName } from "../actions/shortcuts";
 import { trackEvent } from "../analytics";
-import { getDefaultAppState, isEraserActive } from "../appState";
+import {
+  getDefaultAppState,
+  getDefaultExportScale,
+  isEraserActive,
+} from "../appState";
 import {
   copyTextToSystemClipboard,
   parseDataTransferEvent,
 } from "../clipboard";
 
 import { exportCanvas, loadFromBlob } from "../data";
+import { toByteString } from "../data/encode";
 import Library, { distributeLibraryItemsOnSquareGrid } from "../data/library";
 import { restoreAppState, restoreElements } from "../data/restore";
 import { getCenter, getDistance } from "../gesture";
@@ -336,12 +277,10 @@ import {
   copyElementRenderOverrides,
   getElementRenderOffsets,
 } from "../renderOverrides";
-import { History } from "../history";
 import { defaultLang, getLanguage, languages, setLanguage, t } from "../i18n";
 
 import {
   getScrollToContentState,
-  getElementsWithinSelection,
   getNormalizedZoom,
   getSelectedElements,
   hasBackground,
@@ -368,15 +307,12 @@ import {
   Hyperlink,
 } from "../components/hyperlink/Hyperlink";
 
-import { Fonts } from "../fonts";
 import { editorJotaiStore, type WritableAtom } from "../editor-jotai";
 import { ImageSceneDataError } from "../errors";
 import {
   getSnapLinesAtPointer,
-  snapDraggedElements,
   isActiveToolNonLinearSnappable,
   snapNewElement,
-  snapResizingElements,
   isSnappingEnabled,
   getVisibleGaps,
   getReferenceSnapPoints,
@@ -390,9 +326,11 @@ import {
 } from "../viewport";
 import { ElementCanvasButtons } from "../components/ElementCanvasButtons";
 import { LaserTrails } from "../laserTrails";
+import { RemoteCursors } from "../remoteCursors";
+import { frameTime, RemoteTransforms } from "../remoteTransforms";
 import { withBatchedUpdates, withBatchedUpdatesThrottled } from "../reactUtils";
 import { isOverScrollBars } from "../scene/scrollbars";
-import { LassoTrail } from "../lasso";
+import { CollabLassoTrails, LassoTrail } from "../lasso";
 import { EraserTrail } from "../eraser";
 import { getShortcutKey } from "../shortcut";
 
@@ -400,6 +338,8 @@ import {
   getColorTargetAppStateUpdates,
   resolveColorTarget,
 } from "../actions/colorTargets";
+
+import { updateActiveTool, isSelectionLikeTool } from "../appState";
 
 import ConvertElementTypePopup, {
   getConversionTypeFromElements,
@@ -415,14 +355,24 @@ import { AppTextTool } from "./App.textTool";
 import { AppBucketFill } from "./App.bucketFill";
 import { AppToolDrag, TOOL_DRAG_PREVIEW_OPACITY } from "./App.toolDrag";
 import { AppCursor } from "./App.cursor";
+import { AppEllipseArc } from "./App.ellipseArc";
 import { AppDrawShape } from "./App.drawshape";
+import { AppContextMenu } from "./App.contextMenu";
 import { AppDuplicate } from "./App.duplicate";
 import { AppFlowchart } from "./App.flowchart";
+import { AppFonts } from "./App.fonts";
+import { AppModifiers } from "./App.modifiers";
 import { AppPan } from "./App.pan";
 import { AppViewport, RIGHT_SIDEBAR_WIDTH } from "./App.viewport";
 import { AppWheel } from "./App.wheel";
+import {
+  AppSelection,
+  getSelectionStateForElements,
+  selectGroupsForSelectedElements,
+} from "./App.selection";
+import { AppSelectionTool } from "./App.selectionTool";
+import { AppWrap } from "./App.wrap";
 import BraveMeasureTextError from "./BraveMeasureTextError";
-import { ContextMenu, CONTEXT_MENU_SEPARATOR } from "./ContextMenu";
 import { activeEyeDropperAtom } from "./EyeDropper";
 import { FileDropOverlay } from "./FileDropOverlay";
 import { ViewportStatusBorder } from "./ViewportStatusFrame/ViewportStatusFrame";
@@ -430,12 +380,14 @@ import LayerUI from "./LayerUI";
 import { ElementCanvasButton } from "./MagicButton";
 import { SVGLayer } from "./SVGLayer";
 import Spinner from "./Spinner";
+import { DiagramToCodeError } from "./DiagramToCodePlugin/DiagramToCodeError";
 import { searchItemInFocusAtom } from "./SearchMenu";
 import { isSidebarDockedAtom } from "./Sidebar/Sidebar";
 import { hideTooltip } from "./Tooltip";
 import { StaticCanvas, InteractiveCanvas } from "./canvases";
 import NewElementCanvas from "./canvases/NewElementCanvas";
 import { isPointHittingLink } from "./hyperlink/helpers";
+import { AppHost } from "./App.host";
 import { CursorHint, CursorHints } from "./CursorHint";
 import { MagicIcon, copyIcon, fullscreenIcon } from "./icons";
 import { AppStateObserver, type OnStateChange } from "./AppStateObserver";
@@ -444,6 +396,19 @@ import { findShapeByKey, TOGGLE_TOOLS } from "./Tools";
 
 import UnlockPopup from "./UnlockPopup";
 
+import {
+  AppContext,
+  AppPropsContext,
+  editorInterfaceContextInitialValue,
+  EditorInterfaceContext,
+  ExcalidrawContainerContext,
+  ExcalidrawElementsContext,
+  ExcalidrawAppStateContext,
+  ExcalidrawSetAppStateContext,
+  ExcalidrawActionManagerContext,
+  ExcalidrawAPIContext,
+} from "./App.context";
+
 import type { ExcalidrawLibraryIds } from "../data/types";
 
 import type {
@@ -451,8 +416,8 @@ import type {
   ScrollBars,
 } from "../scene/types";
 
-import type { ExportedElements } from "../data";
-import type { ContextMenuItems } from "./ContextMenu";
+import type { ExportedElements, PngExportControls } from "../data";
+import type { PngSaveEvent } from "../data/resave";
 
 import type {
   AppClassProperties,
@@ -473,6 +438,8 @@ import type {
   SidebarTabName,
   KeyboardModifiersObject,
   CollaboratorPointer,
+  CollaboratorPointerUpdate,
+  SocketId,
   ToolType,
   OnUserFollowedPayload,
   UnsubscribeCallback,
@@ -480,29 +447,15 @@ import type {
   ElementsPendingErasure,
   ExcalidrawImperativeAPIEventMap,
   GenerateDiagramToCode,
+  RenderDiagramToCodeError,
   NullableGridSize,
   UIConfig,
+  UIControl,
 } from "../types";
-import type { RoughCanvas } from "roughjs/bin/canvas";
 import type { Action, ActionResult } from "../actions/types";
 
-const AppContext = React.createContext<AppClassProperties>(null!);
-const AppPropsContext = React.createContext<AppProps>(null!);
-
-const editorInterfaceContextInitialValue: EditorInterface = {
-  formFactor: "desktop",
-  desktopUIMode: "full",
-  userAgent: createUserAgentDescriptor(
-    typeof navigator !== "undefined" ? navigator.userAgent : "",
-  ),
-  isTouchScreen: false,
-  canFitSidebar: false,
-  isLandscape: true,
-};
-const EditorInterfaceContext = React.createContext<EditorInterface>(
-  editorInterfaceContextInitialValue,
-);
-EditorInterfaceContext.displayName = "EditorInterfaceContext";
+const isUIConfig = (ui: AppProps["ui"]): ui is UIConfig =>
+  typeof ui === "object" && ui !== null;
 
 const editorLifecycleEventBehavior = {
   "editor:mount": { cardinality: "once", replay: "last" },
@@ -510,75 +463,11 @@ const editorLifecycleEventBehavior = {
   "editor:unmount": { cardinality: "once", replay: "last" },
 } as const;
 
-export const ExcalidrawContainerContext = React.createContext<{
-  container: HTMLDivElement | null;
-  id: string | null;
-}>({ container: null, id: null });
-ExcalidrawContainerContext.displayName = "ExcalidrawContainerContext";
-
-const ExcalidrawElementsContext = React.createContext<
-  readonly NonDeletedExcalidrawElement[]
->([]);
-ExcalidrawElementsContext.displayName = "ExcalidrawElementsContext";
-
-const ExcalidrawAppStateContext = React.createContext<AppState>({
-  ...getDefaultAppState(),
-  width: 0,
-  height: 0,
-  offsetLeft: 0,
-  offsetTop: 0,
-});
-ExcalidrawAppStateContext.displayName = "ExcalidrawAppStateContext";
-
-const ExcalidrawSetAppStateContext = React.createContext<
-  React.Component<any, AppState>["setState"]
->(() => {
-  console.warn("Uninitialized ExcalidrawSetAppStateContext context!");
-});
-ExcalidrawSetAppStateContext.displayName = "ExcalidrawSetAppStateContext";
-
-const ExcalidrawActionManagerContext = React.createContext<ActionManager>(
-  null!,
-);
-ExcalidrawActionManagerContext.displayName = "ExcalidrawActionManagerContext";
-
-export const ExcalidrawAPIContext =
-  React.createContext<ExcalidrawImperativeAPI | null>(null);
-ExcalidrawAPIContext.displayName = "ExcalidrawAPIContext";
-
-export const ExcalidrawAPISetContext = React.createContext<
-  ((api: ExcalidrawImperativeAPI | null) => void) | null
->(null);
-ExcalidrawAPISetContext.displayName = "ExcalidrawAPISetContext";
-
-export const useApp = () => useContext(AppContext);
-export const useAppProps = () => useContext(AppPropsContext);
-export const useEditorInterface = () =>
-  useContext<EditorInterface>(EditorInterfaceContext);
-export const useStylesPanelMode = () =>
-  deriveStylesPanelMode(useEditorInterface());
-export const useExcalidrawContainer = () =>
-  useContext(ExcalidrawContainerContext);
-export const useExcalidrawElements = () =>
-  useContext(ExcalidrawElementsContext);
-export const useExcalidrawAppState = () =>
-  useContext(ExcalidrawAppStateContext);
-export const useExcalidrawSetAppState = () =>
-  useContext(ExcalidrawSetAppStateContext);
-export const useExcalidrawActionManager = () =>
-  useContext(ExcalidrawActionManagerContext);
-/**
- * Requires wrapping your component in <ExcalidrawAPIContext.Provider>
- */
-export const useExcalidrawAPI = () => useContext(ExcalidrawAPIContext);
-
 let didTapTwice: boolean = false;
 let tappedTwiceTimer = 0;
 let firstTapPosition: { x: number; y: number } | null = null;
 let isDraggingScrollBar: boolean = false;
 let currentScrollBars: ScrollBars = { horizontal: null, vertical: null };
-let touchTimeout = 0;
-let invalidateContextMenu = false;
 
 /**
  * Map of youtube embed video states
@@ -588,9 +477,16 @@ const YOUTUBE_VIDEO_STATES = new Map<
   ValueOf<typeof YOUTUBE_STATES>
 >();
 
+/**
+ * Google Drive embeds already reloaded with autoplay
+ */
+const GOOGLE_DRIVE_AUTOPLAYED = new WeakSet<HTMLIFrameElement>();
+
 const MAX_EMBEDDABLE_VIEWPORT_SCALE = 4;
 
-let lastPointerUp: (() => void) | null = null;
+/** Chrome renders a blank frame, without any error, for longer data URLs */
+const MAX_IFRAME_ELEMENT_SRC_LENGTH = 2 * 1024 * 1024;
+
 const gesture: Gesture = {
   pointers: new Map(),
   lastCenter: null,
@@ -626,8 +522,21 @@ class App extends React.Component<AppProps, AppState> {
       typeof globalThis;
   }
 
+  /**
+   * Everything binding this editor to the document/window it renders into
+   * (render environment, hyperlink tooltip ownership). Delegated to so the
+   * cross-document ownership rules live in one place.
+   */
+  public host: AppHost = new AppHost(this);
+
+  /** @see AppHost.renderEnvironment */
+  public get renderEnvironment(): RenderEnvironment {
+    return this.host.renderEnvironment;
+  }
+
   public scene: Scene;
-  public fonts: Fonts;
+  private sceneGeneration = 0;
+  public fonts: AppFonts;
   public renderer: Renderer;
   public visibleElements: readonly NonDeletedExcalidrawElement[];
   /** whether the last render had any renderable elements (excludes e.g. the
@@ -647,6 +556,10 @@ class App extends React.Component<AppProps, AppState> {
   public files: BinaryFiles = {};
   public imageCache: AppClassProperties["imageCache"] = new Map();
   private iFrameRefs = new Map<ExcalidrawElement["id"], HTMLIFrameElement>();
+  private iframeElementSrcCache = new Map<
+    ExcalidrawIframeElement["id"],
+    { html: string; src: string | null }
+  >();
   /**
    * Indicates whether the embeddable's url has been validated for rendering.
    * If value not set, indicates that the validation is pending.
@@ -685,6 +598,7 @@ class App extends React.Component<AppProps, AppState> {
   public toolDrag: AppToolDrag = new AppToolDrag(this);
   public flowchart: AppFlowchart = new AppFlowchart(this);
   public cursor: AppCursor = new AppCursor(this);
+  public ellipseArc: AppEllipseArc = new AppEllipseArc(this);
   public arrowText: AppArrowText = new AppArrowText(this);
   public pan: AppPan = new AppPan(this, {
     getPointerCount: () => gesture.pointers.size,
@@ -704,6 +618,12 @@ class App extends React.Component<AppProps, AppState> {
     isGestureActive: () => gesture.pointers.size >= 2 || this.pan.isActive(),
   });
   public wheel: AppWheel = new AppWheel(this);
+  public selection: AppSelection = new AppSelection(this);
+  public selectionTool: AppSelectionTool = new AppSelectionTool(this);
+  public wrap: AppWrap = new AppWrap(this);
+  public contextMenu: AppContextMenu = new AppContextMenu(this, {
+    getContainer: () => this.excalidrawContainerRef.current,
+  });
 
   bindModeHandler: ReturnType<typeof setTimeout> | null = null;
 
@@ -727,13 +647,29 @@ class App extends React.Component<AppProps, AppState> {
   /** current frame pointer cords */
   lastPointerMoveCoords: { x: number; y: number } | null = null;
   private lastCompletedCanvasClicks: { x: number; y: number }[] = [];
-  /** previous frame pointer coords */
-  previousPointerMoveCoords: { x: number; y: number } | null = null;
 
   drawShape = new AppDrawShape(this);
   laserTrails = new LaserTrails(this);
+  collabLassoTrails = new CollabLassoTrails(this);
+  remoteCursors = new RemoteCursors((socketId, points) => {
+    this.laserTrails.addCollabPoints(socketId, points);
+    this.collabLassoTrails.addCollabPoints(socketId, points);
+  });
+  /** Animated changes to the position and shape of remote elements. */
+  remoteTransforms = new RemoteTransforms();
   eraserTrail = new EraserTrail(this);
   lassoTrail = new LassoTrail(this);
+  /**
+   * Where the box selection being dragged started: collaborators draw it from
+   * there to the pointer.
+   */
+  private selectionBoxOrigin: { x: number; y: number } | null = null;
+  /** what `savePointer` was last given: to tell it again once it says more */
+  private lastSavedPointer: {
+    x: number;
+    y: number;
+    button: "up" | "down";
+  } | null = null;
   cursorHints = new CursorHints(this);
 
   onChangeEmitter = new Emitter<
@@ -760,6 +696,7 @@ class App extends React.Component<AppProps, AppState> {
     ]
   >();
   onUserFollowEmitter = new Emitter<[payload: OnUserFollowedPayload]>();
+  onPngSaveEmitter = new Emitter<[PngSaveEvent]>();
   onScrollChangeEmitter = new Emitter<
     [scrollX: number, scrollY: number, zoom: AppState["zoom"]]
   >();
@@ -769,6 +706,8 @@ class App extends React.Component<AppProps, AppState> {
   >();
   onRemoveEventListenersEmitter = new Emitter<[]>();
 
+  modifiers = new AppModifiers();
+
   api: ExcalidrawImperativeAPI;
   private elementRenderOverrides: ElementRenderOverrides = new Map();
   /** offsets of `elementRenderOverrides`; keeps its identity while they don't change */
@@ -777,6 +716,7 @@ class App extends React.Component<AppProps, AppState> {
 
   private getRenderOverrideConfig = () => ({
     elementRenderOverrides: this.elementRenderOverrides,
+    remoteTransforms: this.remoteTransforms,
   });
 
   private getElementRenderState = (
@@ -804,6 +744,7 @@ class App extends React.Component<AppProps, AppState> {
       history: {
         clear: this.resetHistory,
       },
+      selection: this.selection,
       setViewport: this.viewport.setViewport,
       getViewportOffsets: this.viewport.getOffsets,
       setElementRenderOverrides: this.setElementRenderOverrides,
@@ -820,6 +761,7 @@ class App extends React.Component<AppProps, AppState> {
       setActiveTool: this.setActiveTool,
       setCursor: this.cursor.set,
       resetCursor: this.cursor.reset,
+      updateCollaboratorPointer: this.updateCollaboratorPointer,
       getEditorInterface: () => this.editorInterface,
       updateFrameRendering: this.updateFrameRendering,
       toggleSidebar: this.toggleSidebar,
@@ -837,7 +779,7 @@ class App extends React.Component<AppProps, AppState> {
 
   constructor(props: AppProps) {
     super(props);
-    const defaultAppState = getDefaultAppState();
+    const defaultAppState = getDefaultAppState(this.ownerWindow);
     const {
       viewModeEnabled = false,
       zenModeEnabled = false,
@@ -908,7 +850,12 @@ class App extends React.Component<AppProps, AppState> {
       id: this.id,
     };
 
-    this.fonts = new Fonts(this.scene, this.ownerDocument);
+    this.fonts = new AppFonts(this, {
+      // font reflows must not get absorbed into the next user action's undo
+      // delta (same pattern as the image-cache error path)
+      onBeforeSceneMutation: () =>
+        this.store.scheduleAction(CaptureUpdateAction.NEVER),
+    });
     this.history = new History(this.store);
 
     this.actionManager.registerAll(actions);
@@ -1070,23 +1017,32 @@ class App extends React.Component<AppProps, AppState> {
     );
   }
 
-  /** Whether Excalidraw's full default UI is rendered. */
+  /**
+   * Whether Excalidraw's default UI is rendered (with `ui.disabled`, minus the
+   * controls it removes).
+   */
   public isDefaultUIEnabled(props: Pick<AppProps, "ui"> = this.props): boolean {
     return (
-      props.ui !== false && (typeof props.ui !== "object" || props.ui === null)
+      props.ui !== false && !(isUIConfig(props.ui) && "enabled" in props.ui)
     );
   }
 
   /** Whether an individual default UI control is rendered. */
-  public isUIControlEnabled(
-    control: keyof UIConfig["enabled"],
+  public isUIControlEnabled = (
+    control: UIControl,
     props: Pick<AppProps, "ui"> = this.props,
-  ): boolean {
-    if (typeof props.ui === "object" && props.ui !== null) {
-      return props.ui.enabled?.[control] === true;
+  ): boolean => {
+    if (isUIConfig(props.ui)) {
+      return "enabled" in props.ui
+        ? (props.ui.enabled as Partial<Record<UIControl, boolean>>)?.[
+            control
+          ] === true
+        : (props.ui.disabled as Partial<Record<UIControl, boolean>>)?.[
+            control
+          ] !== true;
     }
     return props.ui !== false;
-  }
+  };
 
   updateEditorAtom = <Value, Args extends unknown[], Result>(
     atom: WritableAtom<Value, Args, Result>,
@@ -1108,7 +1064,7 @@ class App extends React.Component<AppProps, AppState> {
     let data = null;
     try {
       data = JSON.parse(event.data);
-    } catch (e) {}
+    } catch {}
     if (!data) {
       return;
     }
@@ -1501,6 +1457,28 @@ class App extends React.Component<AppProps, AppState> {
     return this.iFrameRefs.get(element.id);
   }
 
+  private renderIframeElementGenerationError(error: {
+    code: string;
+    message?: string;
+  }) {
+    const hostContent = this.plugins.diagramToCode?.renderError?.(error);
+
+    return (
+      <div className="excalidraw__embeddable__error">
+        {hostContent ?? (
+          <>
+            <div className="excalidraw__embeddable__error__title">Error!</div>
+            <div className="excalidraw__embeddable__error__message">
+              {error.code === "ERR_GENERATION_INTERRUPTED"
+                ? "Generation was interrupted..."
+                : error.message || "Generation failed"}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   /**
    * AI-generated iframe elements aren't interactive while their generation
    * is still in progress (the partial content is render-only).
@@ -1698,6 +1676,22 @@ class App extends React.Component<AppProps, AppState> {
       );
     }
 
+    // Drive's player has no postMessage API, but its preview page honors
+    // `autoplay=1`, so reload the embed with it on first activation.
+    // `location.replace` keeps the reload out of the session history and
+    // leaves `src` alone, so a remounted iframe doesn't autoplay.
+    if (
+      iframe.src.startsWith("https://drive.google.com/file/d/") &&
+      // we can't update unconditionally, since
+      // change src reloads the iframe
+      !GOOGLE_DRIVE_AUTOPLAYED.has(iframe)
+    ) {
+      GOOGLE_DRIVE_AUTOPLAYED.add(iframe);
+      const url = new URL(iframe.src);
+      url.searchParams.set("autoplay", "1");
+      iframe.contentWindow.location.replace(url.toString());
+    }
+
     return true;
   }
 
@@ -1779,6 +1773,37 @@ class App extends React.Component<AppProps, AppState> {
         this.iFrameRefs.delete(id);
       }
     });
+    const elementsMap = this.scene.getNonDeletedElementsMap();
+    this.iframeElementSrcCache.forEach((_, id) => {
+      if (elementsMap.get(id)?.type !== "iframe") {
+        this.iframeElementSrcCache.delete(id);
+      }
+    });
+  };
+
+  /** @returns null if the document is too large to be loaded */
+  private getIframeElementSrc = (
+    id: ExcalidrawIframeElement["id"],
+    html: string,
+  ) => {
+    const cached = this.iframeElementSrcCache.get(id);
+    if (cached?.html === html) {
+      return cached.src;
+    }
+
+    // Unlike srcdoc, a data URL doesn't inherit the editor's URL as its
+    // document.baseURI (which can contain collaboration credentials).
+    // Keep raw HTML in scene data and encode only when the document changes,
+    // not when the element moves/resizes or receives streamed partial HTML.
+    const prefix = "data:text/html;charset=utf-8;base64,";
+    const bytes = new TextEncoder().encode(injectIframeElementCSP(html));
+    const base64Length = Math.ceil(bytes.length / 3) * 4;
+    const src =
+      prefix.length + base64Length > MAX_IFRAME_ELEMENT_SRC_LENGTH
+        ? null
+        : `${prefix}${this.ownerWindow.btoa(toByteString(bytes))}`;
+    this.iframeElementSrcCache.set(id, { html, src });
+    return src;
   };
 
   private renderEmbeddables() {
@@ -1799,11 +1824,7 @@ class App extends React.Component<AppProps, AppState> {
       <>
         {embeddableElements.map((el) => {
           const renderState = this.getElementRenderState(el);
-          const { x, y } = sceneCoordsToViewportCoords(
-            { sceneX: el.x, sceneY: el.y },
-            this.state,
-          );
-
+          const { scrollX, scrollY } = this.state;
           const isVisible = isElementInViewport(
             getRenderElementWithPositionOverride(el, renderState.offset),
             normalizedWidth,
@@ -1824,9 +1845,10 @@ class App extends React.Component<AppProps, AppState> {
 
           let src: IframeData | null;
           let isPendingGeneration = false;
+          let generationError: { code: string; message?: string } | null = null;
 
           if (isIframeElement(el)) {
-            src = null;
+            let html = createSrcDoc("");
 
             const data: MagicGenerationData = (el.customData?.generationData ??
               this.magicGenerations.get(el.id)) || {
@@ -1836,20 +1858,20 @@ class App extends React.Component<AppProps, AppState> {
             };
 
             if (data.status === "done") {
-              const html = data.html;
-              src = {
-                intrinsicSize: { w: el.width, h: el.height },
-                type: "document",
-                srcdoc: () => {
-                  return html;
-                },
-              } as const;
+              // element data is untrusted, so this may not be a string
+              if (typeof data.html === "string") {
+                html = data.html;
+              } else {
+                generationError = {
+                  code: "ERR_INVALID_HTML",
+                  message: "Invalid content",
+                };
+              }
             } else if (data.status === "pending") {
-              src = {
-                intrinsicSize: { w: el.width, h: el.height },
-                type: "document",
-                srcdoc: () => {
-                  return createSrcDoc(`
+              // The data URL and CSP persist across document.open(), so
+              // streaming updates neither inherit the editor's base URL nor
+              // require re-encoding the iframe's src.
+              html = createSrcDoc(`
                     <style>
                       html, body {
                         width: 100%;
@@ -1868,6 +1890,12 @@ class App extends React.Component<AppProps, AppState> {
                       let opened = false;
 
                       const onPartialMessage = (event) => {
+                        // only accept snapshots from the editor — other frames
+                        // (e.g. sibling iframe elements via parent.frames[i])
+                        // can post to this window too
+                        if (event.source !== window.parent) {
+                          return;
+                        }
                         const data = event.data;
                         if (
                           !data ||
@@ -1891,43 +1919,28 @@ class App extends React.Component<AppProps, AppState> {
                       window.addEventListener("message", onPartialMessage);
                     </script>
                   `);
-                },
-              } as const;
               isPendingGeneration = true;
             } else {
-              let message: string;
-              if (data.code === "ERR_GENERATION_INTERRUPTED") {
-                message = "Generation was interrupted...";
-              } else {
-                message = data.message || "Generation failed";
-              }
-              src = {
-                intrinsicSize: { w: el.width, h: el.height },
-                type: "document",
-                srcdoc: () => {
-                  return createSrcDoc(`
-                    <style>
-                    html, body {
-                      height: 100%;
-                    }
-                      body {
-                        display: flex;
-                        flex-direction: column;
-                        align-items: center;
-                        justify-content: center;
-                        color: ${COLOR_PALETTE.red[3]};
-                      }
-                      h1, h3 {
-                        margin-top: 0;
-                        margin-bottom: 0.5rem;
-                      }
-                    </style>
-                    <h1>Error!</h1>
-                    <h3>${message}</h3>
-                  `);
-                },
-              } as const;
+              generationError = {
+                // element data is untrusted (collaborators, share links,
+                // files) — only ever use it as plain text
+                code: typeof data.code === "string" ? data.code : "",
+                message:
+                  typeof data.message === "string" ? data.message : undefined,
+              };
             }
+            const link = this.getIframeElementSrc(el.id, html);
+            if (link === null) {
+              generationError = {
+                code: "ERR_HTML_TOO_LARGE",
+                message: "Too large to preview",
+              };
+            }
+            src = {
+              intrinsicSize: { w: el.width, h: el.height },
+              type: "generic",
+              link: link ?? "about:blank",
+            };
           } else {
             src = getEmbedLink(toValidURL(el.link || ""));
           }
@@ -1951,24 +1964,32 @@ class App extends React.Component<AppProps, AppState> {
             MAX_EMBEDDABLE_VIEWPORT_SCALE,
           );
 
+          const position = (shown: ExcalidrawElement) => {
+            const x = (shown.x + scrollX + renderState.offset.x) * scale;
+            const y = (shown.y + scrollY + renderState.offset.y) * scale;
+            return `translate(${x}px, ${y}px) scale(${scale})`;
+          };
+          const dimensions = (shown: ExcalidrawElement, visible: boolean) => ({
+            width: visible ? `${shown.width}px` : "0px",
+            height: visible ? `${shown.height}px` : "0px",
+            transform: visible ? `rotate(${shown.angle}rad)` : "none",
+          });
+
           return (
             <div
               key={el.id}
               className={clsx("excalidraw__embeddable-container", {
                 "is-hovered": isHovered,
               })}
+              ref={this.remoteTransforms.overlayRef(el, (node, shown) => {
+                const visible = isVisible || shown !== el;
+                node.style.transform = visible ? position(shown) : "none";
+                node.style.display = visible ? "block" : "none";
+                const inner = node.firstElementChild as HTMLDivElement;
+                Object.assign(inner.style, dimensions(shown, visible));
+              })}
               style={{
-                transform: isVisible
-                  ? `translate(${
-                      x +
-                      renderState.offset.x * this.state.zoom.value -
-                      this.state.offsetLeft
-                    }px, ${
-                      y +
-                      renderState.offset.y * this.state.zoom.value -
-                      this.state.offsetTop
-                    }px) scale(${scale})`
-                  : "none",
+                transform: isVisible ? position(el) : "none",
                 display: isVisible ? "block" : "none",
                 opacity:
                   renderState.opacity *
@@ -2000,9 +2021,7 @@ class App extends React.Component<AppProps, AppState> {
                 }}*/
                 className="excalidraw__embeddable-container__inner"
                 style={{
-                  width: isVisible ? `${el.width}px` : 0,
-                  height: isVisible ? `${el.height}px` : 0,
-                  transform: isVisible ? `rotate(${el.angle}rad)` : "none",
+                  ...dimensions(el, isVisible),
                   pointerEvents: isActive
                     ? POINTER_EVENTS.enabled
                     : POINTER_EVENTS.disabled,
@@ -2031,6 +2050,13 @@ class App extends React.Component<AppProps, AppState> {
                       ? this.props.renderEmbeddable?.(el, this.state)
                       : null) ?? (
                       <iframe
+                        // navigating an existing frame adds a browser history
+                        // entry, so mount a new one when the document changes
+                        key={
+                          isIframeElement(el) && src?.type === "generic"
+                            ? src.link
+                            : undefined
+                        }
                         ref={(ref) => this.cacheEmbeddableRef(el, ref)}
                         className="excalidraw__embeddable"
                         srcDoc={
@@ -2043,15 +2069,38 @@ class App extends React.Component<AppProps, AppState> {
                         }
                         // https://stackoverflow.com/q/18470015
                         scrolling="no"
-                        referrerPolicy="no-referrer-when-downgrade"
+                        referrerPolicy={
+                          isIframeElement(el)
+                            ? "no-referrer"
+                            : "no-referrer-when-downgrade"
+                        }
                         title="Excalidraw Embedded Content"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen={true}
-                        sandbox={`${
-                          src?.sandbox?.allowSameOrigin
-                            ? "allow-same-origin"
-                            : ""
-                        } allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-downloads`}
+                        {...(isIframeElement(el)
+                          ? {
+                              csp: IFRAME_ELEMENT_CSP,
+                              allow: IFRAME_ELEMENT_PERMISSIONS_POLICY,
+                              // content could otherwise spoof browser UI
+                              allowFullScreen: false,
+                            }
+                          : {
+                              allow:
+                                "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture",
+                              allowFullScreen: true,
+                            })}
+                        sandbox={
+                          isIframeElement(el)
+                            ? // `iframe` elements render arbitrary HTML via
+                              // data URLs, so we don't let them open popups,
+                              // trigger downloads, or ever run same-origin.
+                              // Scripts are still needed, e.g. for streaming
+                              // partial HTML while generation is pending.
+                              "allow-scripts allow-forms"
+                            : `${
+                                src?.sandbox?.allowSameOrigin
+                                  ? "allow-same-origin"
+                                  : ""
+                              } allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-downloads`
+                        }
                       />
                     )}
                   </div>
@@ -2062,6 +2111,8 @@ class App extends React.Component<AppProps, AppState> {
                     Generating…
                   </div>
                 )}
+                {generationError &&
+                  this.renderIframeElementGenerationError(generationError)}
               </div>
             </div>
           );
@@ -2086,8 +2137,13 @@ class App extends React.Component<AppProps, AppState> {
           this.getFrameNameDOMId(frameElement),
         );
 
-        if (frameNameDiv) {
+        // A frame that glided out of view can keep its hidden title mounted
+        // until React renders again. Panning back won't change the cache key.
+        if (frameNameDiv && frameNameDiv.style.display !== "none") {
           const box = frameNameDiv.getBoundingClientRect();
+          if (!box.width || !box.height) {
+            return null;
+          }
           const zoom = this.state.zoom.value;
 
           // Only the title's size comes from layout: its visual position may
@@ -2102,7 +2158,15 @@ class App extends React.Component<AppProps, AppState> {
             versionNonce: frameElement.versionNonce,
           };
 
-          this.frameNameBoundsCache._cache.set(frameElement.id, bounds);
+          // A resize temporarily constrains the title to the animated width.
+          if (
+            !this.remoteTransforms.isAnimatingElement(
+              frameElement.id,
+              frameTime(this.ownerDocument),
+            )
+          ) {
+            this.frameNameBoundsCache._cache.set(frameElement.id, bounds);
+          }
 
           return bounds;
         }
@@ -2134,6 +2198,9 @@ class App extends React.Component<AppProps, AppState> {
 
     const isDarkTheme = this.state.theme === THEME.DARK;
     const nonDeletedFramesLikes = this.scene.getNonDeletedFramesLikes();
+    const now = nonDeletedFramesLikes.length
+      ? frameTime(this.ownerDocument)
+      : 0;
 
     const focusedSearchMatch =
       nonDeletedFramesLikes.length > 0
@@ -2151,39 +2218,44 @@ class App extends React.Component<AppProps, AppState> {
       // document geometry like everything else interactive. Culling by the
       // translated frame would otherwise end the edit (and commit the name)
       // from a render-only override.
+      const editing = f.id === this.state.editingFrame;
       const renderState = this.getElementRenderState(
         f,
-        f.id === this.state.editingFrame ? null : this.elementRenderOverrides,
+        editing ? null : this.elementRenderOverrides,
+      );
+      const visible = isElementInViewport(
+        getRenderElementWithPositionOverride(f, renderState.offset),
+        this.canvas.width / this.ownerWindow.devicePixelRatio,
+        this.canvas.height / this.ownerWindow.devicePixelRatio,
+        this.state,
+        this.scene.getNonDeletedElementsMap(),
       );
       if (
-        !isElementInViewport(
-          getRenderElementWithPositionOverride(f, renderState.offset),
-          this.canvas.width / this.ownerWindow.devicePixelRatio,
-          this.canvas.height / this.ownerWindow.devicePixelRatio,
-          {
-            offsetLeft: this.state.offsetLeft,
-            offsetTop: this.state.offsetTop,
-            scrollX: this.state.scrollX,
-            scrollY: this.state.scrollY,
-            zoom: this.state.zoom,
-          },
-          this.scene.getNonDeletedElementsMap(),
-        )
+        !visible &&
+        (editing || !this.remoteTransforms.isAnimatingElement(f.id, now))
       ) {
-        if (this.state.editingFrame === f.id) {
+        if (editing) {
           this.resetEditingFrame(f);
         }
         // if frame not visible, don't render its name
         return null;
       }
 
-      const { x: x1, y: y1 } = sceneCoordsToViewportCoords(
-        {
-          sceneX: f.x + renderState.offset.x,
-          sceneY: f.y + renderState.offset.y,
-        },
-        this.state,
-      );
+      const { scrollX, scrollY, height, zoom } = this.state;
+      const focused =
+        focusedSearchMatch?.id === f.id && focusedSearchMatch?.focus;
+      const titleStyle = (frame: ExcalidrawElement) => {
+        const x = (frame.x + scrollX + renderState.offset.x) * zoom.value;
+        const y = (frame.y + scrollY + renderState.offset.y) * zoom.value;
+        // Anchor the title by its bottom edge to keep the input aligned
+        // without measuring its height or translating it while editing.
+        return {
+          bottom: `${height + FRAME_STYLE.nameOffsetY - y}px`,
+          left: `${x}px`,
+          maxWidth: focused ? "none" : `${frame.width * zoom.value}px`,
+          display: visible || frame !== f ? "block" : "none",
+        };
+      };
 
       const FRAME_NAME_EDIT_PADDING = 6;
 
@@ -2191,7 +2263,11 @@ class App extends React.Component<AppProps, AppState> {
 
       const frameName = getFrameLikeTitle(f);
 
-      if (f.id === this.state.editingFrame) {
+      if (editing) {
+        const { x: x1 } = sceneCoordsToViewportCoords(
+          { sceneX: f.x, sceneY: f.y },
+          this.state,
+        );
         const frameNameInEdit = frameName;
 
         frameNameJSX = (
@@ -2253,21 +2329,17 @@ class App extends React.Component<AppProps, AppState> {
           id={this.getFrameNameDOMId(f)}
           className={CLASSES.FRAME_NAME}
           key={f.id}
+          ref={
+            editing
+              ? undefined
+              : this.remoteTransforms.overlayRef(f, (node, shown) => {
+                  Object.assign(node.style, titleStyle(shown));
+                })
+          }
           style={{
+            ...titleStyle(f),
             position: "absolute",
             opacity: renderState.opacity,
-            // Positioning from bottom so that we don't to either
-            // calculate text height or adjust using transform (which)
-            // messes up input position when editing the frame name.
-            // This makes the positioning deterministic and we can calculate
-            // the same position when rendering to canvas / svg.
-            bottom: `${
-              this.state.height +
-              FRAME_STYLE.nameOffsetY -
-              y1 +
-              this.state.offsetTop
-            }px`,
-            left: `${x1 - this.state.offsetLeft}px`,
             zIndex: 2,
             fontSize: FRAME_STYLE.nameFontSize,
             color: isDarkTheme
@@ -2275,10 +2347,6 @@ class App extends React.Component<AppProps, AppState> {
               : FRAME_STYLE.nameColorLightTheme,
             lineHeight: FRAME_STYLE.nameLineHeight,
             width: "max-content",
-            maxWidth:
-              focusedSearchMatch?.id === f.id && focusedSearchMatch?.focus
-                ? "none"
-                : `${f.width * this.state.zoom.value}px`,
             overflow: f.id === this.state.editingFrame ? "visible" : "hidden",
             whiteSpace: "nowrap",
             textOverflow: "ellipsis",
@@ -2288,7 +2356,7 @@ class App extends React.Component<AppProps, AppState> {
               : POINTER_EVENTS.enabled,
           }}
           onPointerDown={(event) => this.handleCanvasPointerDown(event)}
-          onContextMenu={this.handleCanvasContextMenu}
+          onContextMenu={this.contextMenu.handleCanvasContextMenu}
           onDoubleClick={() => {
             this.setState({
               editingFrame: f.id,
@@ -2404,6 +2472,7 @@ class App extends React.Component<AppProps, AppState> {
           ["--zen-mode-transition-duration" as any]: `${ZEN_MODE_TRANSITION_DURATION}ms`,
         }}
         ref={this.excalidrawContainerRef}
+        onPointerDownCapture={this.detectTouchScreen}
         onDrop={this.isFileDropEnabled() ? this.handleAppOnDrop : undefined}
         tabIndex={0}
         onKeyDown={
@@ -2488,6 +2557,7 @@ class App extends React.Component<AppProps, AppState> {
                             trails={[
                               this.laserTrails,
                               this.lassoTrail,
+                              this.collabLassoTrails,
                               this.eraserTrail,
                               this.drawShape.trail,
                             ]}
@@ -2552,7 +2622,7 @@ class App extends React.Component<AppProps, AppState> {
                                   }
                                 />
                                 <ElementCanvasButton
-                                  title="Enter fullscreen"
+                                  title={t("buttons.fullScreen")}
                                   icon={fullscreenIcon}
                                   checked={false}
                                   onChange={() => {
@@ -2560,9 +2630,20 @@ class App extends React.Component<AppProps, AppState> {
                                       this.getHTMLIFrameElement(
                                         firstSelectedElement,
                                       );
-                                    if (iframe) {
-                                      try {
-                                        iframe.requestFullscreen();
+                                    if (!iframe) {
+                                      return;
+                                    }
+                                    new Promise<void>((resolve) =>
+                                      resolve(iframe.requestFullscreen()),
+                                    ).then(
+                                      () => {
+                                        if (
+                                          this.unmounted ||
+                                          this.ownerDocument
+                                            .fullscreenElement !== iframe
+                                        ) {
+                                          return;
+                                        }
                                         this.setState({
                                           activeEmbeddable: {
                                             element: firstSelectedElement,
@@ -2574,33 +2655,23 @@ class App extends React.Component<AppProps, AppState> {
                                           newElement: null,
                                           selectionElement: null,
                                         });
-                                      } catch (err: any) {
+                                      },
+                                      (err: unknown) => {
                                         console.warn(err);
-                                        this.setState({
-                                          errorMessage:
-                                            "Couldn't enter fullscreen",
-                                        });
-                                      }
-                                    }
+                                        if (!this.unmounted) {
+                                          this.setState({
+                                            errorMessage:
+                                              "Couldn't enter fullscreen",
+                                          });
+                                        }
+                                      },
+                                    );
                                   }}
                                 />
                               </ElementCanvasButtons>
                             )}
 
-                          {this.isDefaultUIEnabled() && this.state.contextMenu && (
-                            <ContextMenu
-                              items={this.state.contextMenu.items}
-                              top={this.state.contextMenu.top}
-                              left={this.state.contextMenu.left}
-                              actionManager={this.actionManager}
-                              onClose={(callback) => {
-                                this.setState({ contextMenu: null }, () => {
-                                  this.focusContainer();
-                                  callback?.();
-                                });
-                              }}
-                            />
-                          )}
+                          {this.contextMenu.render()}
                           <StaticCanvas
                             canvas={this.canvas}
                             rc={this.rc}
@@ -2622,9 +2693,13 @@ class App extends React.Component<AppProps, AppState> {
                             }
                             scale={this.ownerWindow.devicePixelRatio}
                             appState={this.state}
+                            remoteTransforms={this.remoteTransforms}
+                            renderer={this.renderer}
                             renderConfig={{
                               imageCache: this.imageCache,
                               isExporting: false,
+                              scale: this.ownerWindow.devicePixelRatio,
+                              renderEnvironment: this.renderEnvironment,
                               renderGrid: isGridModeEnabled(this),
                               renderLinks: this.isLinksEnabled(),
                               canvasBackgroundColor:
@@ -2636,6 +2711,7 @@ class App extends React.Component<AppProps, AppState> {
                               pendingFlowchartNodes:
                                 this.flowchart.pendingNodes,
                               theme: this.state.theme,
+                              isFontBlocked: this.fonts.isFontBlocked,
                               ...this.getRenderOverrideConfig(),
                             }}
                           />
@@ -2650,6 +2726,8 @@ class App extends React.Component<AppProps, AppState> {
                               renderConfig={{
                                 imageCache: this.imageCache,
                                 isExporting: false,
+                                scale: this.ownerWindow.devicePixelRatio,
+                                renderEnvironment: this.renderEnvironment,
                                 renderGrid: false,
                                 canvasBackgroundColor:
                                   this.state.viewBackgroundColor,
@@ -2679,7 +2757,16 @@ class App extends React.Component<AppProps, AppState> {
                             visibleElements={visibleElements}
                             allElementsMap={allElementsMap}
                             selectedElements={selectedElements}
-                            canvasNonce={canvasNonce}
+                            canvasNonce={
+                              // a new linear element is mutated without
+                              // informing the scene (see
+                              // LinearElementEditor.handlePointDragging), but
+                              // its point handles and binding highlight are
+                              // drawn here
+                              isLinearElement(this.state.newElement)
+                                ? `${canvasNonce}:${this.state.newElement.versionNonce}`
+                                : canvasNonce
+                            }
                             selectionNonce={
                               this.state.selectionElement?.versionNonce
                             }
@@ -2695,12 +2782,14 @@ class App extends React.Component<AppProps, AppState> {
                               this.renderInteractiveSceneCallback
                             }
                             handleCanvasRef={this.handleInteractiveCanvasRef}
-                            onContextMenu={this.handleCanvasContextMenu}
+                            onContextMenu={
+                              this.contextMenu.handleCanvasContextMenu
+                            }
                             onClick={this.handleCanvasClick}
                             onPointerMove={this.handleCanvasPointerMove}
                             onPointerUp={this.handleCanvasPointerUp}
                             onPointerCancel={this.handleCanvasPointerCancel}
-                            onTouchMove={this.handleTouchMove}
+                            onTouchMove={this.contextMenu.handleTouchMove}
                             onPointerDown={this.handleCanvasPointerDown}
                             onDoubleClick={this.handleCanvasDoubleClick}
                           />
@@ -2761,35 +2850,69 @@ class App extends React.Component<AppProps, AppState> {
   };
 
   public onExportImage = async (
-    type: keyof typeof EXPORT_IMAGE_TYPES,
+    type: keyof typeof EXPORT_IMAGE_TYPES | "clipboard-svg",
     elements: ExportedElements,
-    opts: { exportingFrame: NonDeleted<ExcalidrawFrameLikeElement> | null },
+    opts: {
+      exportingFrame: NonDeleted<ExcalidrawFrameLikeElement> | null;
+      pngExport?: PngExportControls;
+      exportScale?: number;
+      allowLargeScene?: boolean;
+    },
   ) => {
     trackEvent("export", type, "ui");
-    const fileHandle = await exportCanvas(
-      type,
-      elements,
-      this.state,
-      this.files,
-      {
-        exportBackground: this.state.exportBackground,
+    // A background job can finish after a reset or import, even when both
+    // documents have a null file handle. Keep the original live references.
+    const sceneGeneration = this.sceneGeneration;
+    const originalElements = this.scene.getNonDeletedElements();
+    const state =
+      opts.exportScale == null
+        ? this.state
+        : {
+            ...this.state,
+            exportScale: opts.exportScale,
+          };
+    try {
+      const fileHandle = await exportCanvas(type, elements, state, this.files, {
         name: this.getName(),
-        viewBackgroundColor: this.state.viewBackgroundColor,
         exportingFrame: opts.exportingFrame,
-      },
-    )
-      .catch(muteFSAbortError)
-      .catch((error) => {
+        pngExport: opts.pngExport,
+        allowLargeScene: opts.allowLargeScene,
+        fontResolvers: this.fonts.instance.fontResolvers,
+        renderEnvironment: this.renderEnvironment,
+      });
+      if (
+        state.exportEmbedScene &&
+        fileHandle &&
+        isImageFileHandle(fileHandle)
+      ) {
+        this.setState((current) =>
+          sceneGeneration === this.sceneGeneration &&
+          state.fileHandle === current.fileHandle &&
+          originalElements.some(
+            (element) =>
+              this.scene.getNonDeletedElement(element.id) === element,
+          )
+            ? { fileHandle }
+            : null,
+        );
+      }
+      // A download can succeed without returning a file handle.
+      return true;
+    } catch (error: any) {
+      if (!opts.pngExport?.signal.aborted && error?.name !== "AbortError") {
         console.error(error);
         this.setState({ errorMessage: error.message });
+      }
+      // Stopping may have deleted the very file we have open.
+      const { fileHandle } = this.state;
+      await fileHandle?.getFile().catch((error) => {
+        if (error?.name === "NotFoundError") {
+          this.setState((current) =>
+            current.fileHandle === fileHandle ? { fileHandle: null } : null,
+          );
+        }
       });
-
-    if (
-      this.state.exportEmbedScene &&
-      fileHandle &&
-      isImageFileHandle(fileHandle)
-    ) {
-      this.setState({ fileHandle });
+      return false;
     }
   };
 
@@ -2833,11 +2956,17 @@ class App extends React.Component<AppProps, AppState> {
   public plugins: {
     diagramToCode?: {
       generate: GenerateDiagramToCode;
+      renderError?: RenderDiagramToCodeError;
     };
   } = {};
 
   public setPlugins(plugins: Partial<App["plugins"]>) {
+    const prevRenderError = this.plugins.diagramToCode?.renderError;
     Object.assign(this.plugins, plugins);
+    // rerender any (already rendered) generation error overlays
+    if (this.plugins.diagramToCode?.renderError !== prevRenderError) {
+      this.triggerRender();
+    }
   }
 
   private async onMagicFrameGenerate(
@@ -2952,7 +3081,7 @@ class App extends React.Component<AppProps, AppState> {
         frameElement,
         data: {
           status: "error",
-          code: "ERR_OAI",
+          code: error instanceof DiagramToCodeError ? error.code : "ERR_OAI",
           message: error.message || "Unknown error during generation",
         },
       });
@@ -3035,7 +3164,7 @@ class App extends React.Component<AppProps, AppState> {
   };
 
   private openEyeDropper = ({ type }: { type: "stroke" | "background" }) => {
-    this.updateEditorAtom(activeEyeDropperAtom, {
+    this.host.setActiveEyeDropper({
       swapPreviewOnAlt: true,
       colorPickerType:
         type === "stroke" ? "elementStroke" : "elementBackground",
@@ -3124,6 +3253,12 @@ class App extends React.Component<AppProps, AppState> {
       didUpdate = true;
     }
 
+    if (actionResult.loadFonts) {
+      this.fonts.refreshSceneFonts(
+        actionResult.appState?.currentItemFontFamily,
+      );
+    }
+
     if (actionResult.files) {
       this.addMissingFiles(actionResult.files, actionResult.replaceFiles);
       this.addNewImagesToImageCache();
@@ -3200,6 +3335,7 @@ class App extends React.Component<AppProps, AppState> {
 
   private onBlur = withBatchedUpdates(() => {
     this.pan.setSpaceHeld(false);
+    this.modifiers.reset();
     this.setState({
       isBindingEnabled: this.state.bindingPreference === "enabled",
     });
@@ -3289,8 +3425,9 @@ class App extends React.Component<AppProps, AppState> {
     this.maybeCleanupAfterMissingPointerUp(null);
 
     this.pan.setSpaceHeld(false);
+    this.modifiers.reset();
     isDraggingScrollBar = false;
-    lastPointerUp = null;
+    this.host.setPointerUp(null);
 
     gesture.pointers.clear();
     gesture.lastCenter = null;
@@ -3300,7 +3437,7 @@ class App extends React.Component<AppProps, AppState> {
     clearTimeout(tappedTwiceTimer);
     tappedTwiceTimer = 0;
     App.resetTapTwice();
-    this.resetContextMenuTimer();
+    this.contextMenu.resetLongPress();
 
     this.clipboard.clearPlainPaste();
 
@@ -3314,6 +3451,7 @@ class App extends React.Component<AppProps, AppState> {
     // These components install their own DOM listeners rather than going
     // through App's input handlers, so they must be explicitly unmounted.
     editorJotaiStore.set(activeEyeDropperAtom, null);
+    this.host.releaseEyeDropperOwnership();
     editorJotaiStore.set(convertElementTypePopupAtom, null);
 
     if (this.state.editingFrame) {
@@ -3354,7 +3492,7 @@ class App extends React.Component<AppProps, AppState> {
       snapLines: [],
       showHyperlinkPopup: false,
     });
-    this.deselectElements();
+    this.selection.clear();
     if (!this.isInteractionEnabled()) {
       this.setState({ originSnapOffset: null });
       this.cursor.reset();
@@ -3406,7 +3544,7 @@ class App extends React.Component<AppProps, AppState> {
     if (this.isLinksEnabled(prevProps) !== this.isLinksEnabled()) {
       if (!this.isLinksEnabled()) {
         this.hitLinkElement = undefined;
-        hideHyperlinkToolip();
+        hideHyperlinkToolip(this.host.hyperlinkTooltipOwner);
         this.cursor.reset();
       }
     }
@@ -3457,7 +3595,7 @@ class App extends React.Component<AppProps, AppState> {
         this.addEventListeners();
       }
       if (!this.state.viewModeEnabled) {
-        this.deselectElements();
+        this.selection.clear();
       }
       this.cursor.reset();
     }
@@ -3523,6 +3661,8 @@ class App extends React.Component<AppProps, AppState> {
   };
 
   private resetStore = () => {
+    // A host can reset and reuse some of the very same elements.
+    this.sceneGeneration++;
     this.store.clear();
   };
 
@@ -3534,9 +3674,10 @@ class App extends React.Component<AppProps, AppState> {
     (opts?: { resetLoadingState: boolean }) => {
       this.elementRenderOverrides = new Map();
       this.elementRenderOffsets = new Map();
+      this.remoteTransforms.reset();
       this.scene.replaceAllElements([]);
       this.setState((state) => ({
-        ...getDefaultAppState(),
+        ...getDefaultAppState(this.ownerWindow),
         isLoading: opts?.resetLoadingState ? false : state.isLoading,
         theme: this.state.theme,
       }));
@@ -3603,6 +3744,11 @@ class App extends React.Component<AppProps, AppState> {
       deleteInvisibleElements: true,
     });
     let restoredAppState = restoreAppState(initialData?.appState, null);
+    if (initialData?.appState?.exportScale == null) {
+      // the default follows the editor's window (e.g. a pop-out on another
+      // display), which `restoreAppState` doesn't know about
+      restoredAppState.exportScale = getDefaultExportScale(this.ownerWindow);
+    }
     const activeTool = restoredAppState.activeTool;
 
     if (!restoredAppState.preferredSelectionTool.initialized) {
@@ -3684,9 +3830,7 @@ class App extends React.Component<AppProps, AppState> {
     this.clearImageShapeCache();
 
     // manually loading the font faces seems faster even in browsers that do fire the loadingdone event
-    this.fonts.loadSceneFonts().then((fontFaces) => {
-      this.fonts.onLoaded(fontFaces);
-    });
+    this.fonts.refreshSceneFonts(restoredAppState.currentItemFontFamily);
 
     if (isElementLink(this.ownerWindow.location.href)) {
       this.viewport.setViewport({
@@ -3702,6 +3846,24 @@ class App extends React.Component<AppProps, AppState> {
       this.props.UIOptions.getFormFactor?.(editorWidth, editorHeight) ??
       getFormFactor(editorWidth, editorHeight)
     );
+  };
+
+  /**
+   * Latches `editorInterface.isTouchScreen` on the first touch/pen press
+   * anywhere in the editor (canvas or UI, interactive or not), ahead of the
+   * press' own handlers.
+   */
+  private detectTouchScreen = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      !this.editorInterface.isTouchScreen &&
+      (event.pointerType === "touch" || event.pointerType === "pen")
+    ) {
+      this.editorInterface = updateObject(this.editorInterface, {
+        isTouchScreen: true,
+      });
+      // `editorInterface` reaches the UI through context
+      this.triggerRender();
+    }
   };
 
   public refreshEditorInterface = () => {
@@ -3748,7 +3910,7 @@ class App extends React.Component<AppProps, AppState> {
     this.viewport.invalidateUIOffset("stylesPanel");
 
     if (prevStylesPanelMode !== "full" && nextStylesPanelMode === "full") {
-      this.setState((prevState) => ({
+      this.setState(() => ({
         preferredSelectionTool: {
           type: "selection",
           initialized: true,
@@ -3778,10 +3940,23 @@ class App extends React.Component<AppProps, AppState> {
 
   public async componentDidMount() {
     this.unmounted = false;
+    this.fonts.onMount();
     this.api = this.createExcalidrawAPI();
+    this.host.sync();
 
     this.excalidrawContainerValue.container =
       this.excalidrawContainerRef.current;
+
+    // The constructor couldn't measure the container (it wasn't mounted
+    // yet), so the first render used the default editor interface (desktop,
+    // full UI). Correct it before the first paint — otherwise e.g. a
+    // tablet-sized editor paints the full toolbar, and switches to the
+    // compact one on some later render. (Skipped where the container has no
+    // layout, e.g. when hidden, or in jsdom.)
+    if (this.excalidrawContainerRef.current?.offsetWidth) {
+      this.refreshEditorInterface();
+      this.setState({});
+    }
 
     if (isTestEnv() || isDevEnv()) {
       const setState = this.setState.bind(this);
@@ -3812,7 +3987,7 @@ class App extends React.Component<AppProps, AppState> {
         },
         fonts: {
           configurable: true,
-          value: this.fonts,
+          get: () => this.fonts.instance,
         },
       });
     }
@@ -3846,16 +4021,7 @@ class App extends React.Component<AppProps, AppState> {
       this.resizeObserver?.observe(this.excalidrawContainerRef.current);
     }
 
-    const searchParams = new URLSearchParams(
-      this.ownerWindow.location.search.slice(1),
-    );
-
-    if (searchParams.has("web-share-target")) {
-      // Obtain a file that was shared via the Web Share Target API.
-      this.restoreFileFromShare();
-    } else {
-      this.updateDOMRect(this.initializeScene);
-    }
+    this.updateDOMRect(this.initializeScene);
 
     // note that this check seems to always pass in localhost
     if (isBrave() && !isMeasureTextSupported()) {
@@ -3904,19 +4070,25 @@ class App extends React.Component<AppProps, AppState> {
 
     (this.ownerWindow as any).launchQueue?.setConsumer(() => {});
 
-    this.renderer.destroy();
+    this.host.destroy();
+
+    this.renderer.destroy(this.canvas);
     this.scene.destroy();
     this.scene = new Scene();
-    this.fonts = new Fonts(this.scene, this.ownerDocument);
+    this.fonts.destroy();
     this.renderer = new Renderer(this.scene);
     this.files = {};
     this.imageCache.clear();
+    this.iframeElementSrcCache.clear();
     this.resizeObserver?.disconnect();
     this.unmounted = true;
+    this.text.destroy();
     this.viewport.destroy();
     this.removeEventListeners();
     this.library.destroy();
     this.laserTrails.stop();
+    this.remoteCursors.destroy();
+    this.remoteTransforms.reset();
     this.drawShape.stop();
     this.toolDrag.cancel();
     this.eraserTrail.stop();
@@ -3927,10 +4099,9 @@ class App extends React.Component<AppProps, AppState> {
     this.editorLifecycleEvents.clear();
     ShapeCache.destroy();
     SnapCache.destroy();
-    clearTimeout(touchTimeout);
+    this.contextMenu.resetLongPress();
     isSomeElementSelected.clearCache();
     selectGroupsForSelectedElements.clearCache();
-    touchTimeout = 0;
     this.ownerDocument.documentElement.style.overscrollBehaviorX = "";
   }
 
@@ -3997,14 +4168,10 @@ class App extends React.Component<AppProps, AppState> {
           passive: false,
         },
       ), // #3553
-      // rerender text elements on font load to fix #637 && #1553
       addEventListener(
         this.ownerDocument.fonts,
         "loadingdone",
-        (event) => {
-          const fontFaces = (event as FontFaceSetLoadEvent).fontfaces;
-          this.fonts.onLoaded(fontFaces);
-        },
+        this.fonts.onDocumentFontsLoaded,
         { passive: false },
       ),
       addEventListener(
@@ -4274,6 +4441,8 @@ class App extends React.Component<AppProps, AppState> {
       return;
     }
 
+    this.fonts.onPropsUpdated(prevProps);
+
     // must be updated *before* state change listeners are triggered below
     if (!this._initialized && !this.state.isLoading) {
       this._initialized = true;
@@ -4283,6 +4452,14 @@ class App extends React.Component<AppProps, AppState> {
 
     this.handleInteractionStateChange(prevProps, prevState);
     this.handleForcedToolChange(prevProps, prevState);
+    this.host.sync(prevProps);
+
+    // applied before the state change listeners below are notified, for
+    // those that read theme-dependent styles
+    this.excalidrawContainerRef.current?.classList.toggle(
+      "theme--dark",
+      this.state.theme === THEME.DARK,
+    );
 
     this.appStateObserver.flush(prevState);
 
@@ -4376,7 +4553,7 @@ class App extends React.Component<AppProps, AppState> {
         this.state.openDialog?.name === "elementLinkSelector") &&
       prevState.openDialog?.name !== this.state.openDialog?.name
     ) {
-      this.deselectElements();
+      this.selection.clear();
       this.setState({
         hoveredElementIds: {},
       });
@@ -4390,11 +4567,6 @@ class App extends React.Component<AppProps, AppState> {
       this.setState({ theme: this.props.theme });
     }
 
-    this.excalidrawContainerRef.current?.classList.toggle(
-      "theme--dark",
-      this.state.theme === THEME.DARK,
-    );
-
     if (
       this.state.selectedLinearElement?.isEditing &&
       !this.state.selectedElementIds[this.state.selectedLinearElement.elementId]
@@ -4404,8 +4576,9 @@ class App extends React.Component<AppProps, AppState> {
         // execute only if the condition still holds when the deferred callback
         // executes (it can be scheduled multiple times depending on how
         // many times the component renders)
-        this.state.selectedLinearElement?.isEditing &&
+        if (this.state.selectedLinearElement?.isEditing) {
           this.actionManager.executeAction(actionFinalize);
+        }
       });
     }
 
@@ -4464,6 +4637,8 @@ class App extends React.Component<AppProps, AppState> {
     }
 
     this.store.commit(elementsMap, this.state);
+
+    this.fonts.onStateUpdated(prevState);
 
     // Do not notify consumers if we're still loading the scene. Among other
     // potential issues, this fixes a case where the tab isn't focused during
@@ -4541,7 +4716,7 @@ class App extends React.Component<AppProps, AppState> {
       if (distance <= DOUBLE_TAP_POSITION_THRESHOLD) {
         // end lasso trail and deselect elements just in case
         this.lassoTrail.endPath();
-        this.deselectElements();
+        this.selection.clear();
 
         this.handleCanvasDoubleClick({
           clientX: touch.clientX,
@@ -4569,7 +4744,7 @@ class App extends React.Component<AppProps, AppState> {
     if (!this.isInteractionEnabled()) {
       return;
     }
-    this.resetContextMenuTimer();
+    this.contextMenu.resetLongPress();
     if (event.touches.length > 0) {
       this.setState({
         previousSelectedElementIds: {},
@@ -4624,24 +4799,7 @@ class App extends React.Component<AppProps, AppState> {
 
     this.scene.replaceAllElements(nextElements);
 
-    duplicatedElements.forEach((newElement) => {
-      if (isTextElement(newElement) && isBoundToContainer(newElement)) {
-        const container = getContainerElement(
-          newElement,
-          this.scene.getElementsMapIncludingDeleted(),
-        );
-        redrawTextBoundingBox(newElement, container, this.scene);
-      }
-    });
-
-    // paste event may not fire FontFace loadingdone event in Safari, hence loading font faces manually
-    if (isSafari) {
-      Fonts.loadElementsFonts(duplicatedElements, this.ownerDocument).then(
-        (fontFaces) => {
-          this.fonts.onLoaded(fontFaces);
-        },
-      );
-    }
+    this.fonts.onElementsInserted(duplicatedElements);
 
     if (opts.files) {
       this.addMissingFiles(opts.files);
@@ -4700,9 +4858,7 @@ class App extends React.Component<AppProps, AppState> {
   };
 
   removePointer = (event: React.PointerEvent<HTMLElement> | PointerEvent) => {
-    if (touchTimeout) {
-      this.resetContextMenuTimer();
-    }
+    this.contextMenu.resetLongPress();
 
     if (event.type === "pointercancel") {
       // the browser took the pointer over (scroll, palm rejection) — no
@@ -4860,27 +5016,6 @@ class App extends React.Component<AppProps, AppState> {
     });
   }
 
-  restoreFileFromShare = async () => {
-    try {
-      const webShareTargetCache = await caches.open("web-share-target");
-
-      const response = await webShareTargetCache.match("shared-file");
-      if (response) {
-        const blob = await response.blob();
-        const file = new File([blob], blob.name || "", { type: blob.type });
-        this.loadFileToCanvas(file, null);
-        await webShareTargetCache.delete("shared-file");
-        this.ownerWindow.history.replaceState(
-          null,
-          APP_NAME,
-          this.ownerWindow.location.pathname,
-        );
-      }
-    } catch (error: any) {
-      this.setState({ errorMessage: error.message });
-    }
-  };
-
   /**
    * adds supplied files to existing files in the appState.
    * NOTE if file already exists in editor state, the file data is not updated
@@ -4935,6 +5070,9 @@ class App extends React.Component<AppProps, AppState> {
     return { addedFiles };
   };
 
+  /**
+   * Update the scene with new elements, appState or collaborators.
+   */
   public updateScene = withBatchedUpdates(
     <K extends keyof AppState>(sceneData: {
       elements?: SceneData["elements"];
@@ -4952,8 +5090,26 @@ class App extends React.Component<AppProps, AppState> {
        * @default CaptureUpdateAction.EVENTUALLY
        */
       captureUpdate?: SceneData["captureUpdate"];
+      /**
+       * Smooth out a collaborator's moves, resizes, rotations and changes
+       * to line points. Only rendering is animated; the scene updates
+       * immediately.
+       *
+       * Pass `true` for elements alone. To move a held cursor with them,
+       * first call `updateCollaboratorPointer()` with `withScene: true`,
+       * then pass `{ collaboratorId }` with the same socket ID.
+       *
+       * @default false
+       */
+      animateTransforms?: boolean | { collaboratorId: SocketId };
     }) => {
-      const { elements, appState, collaborators, captureUpdate } = sceneData;
+      const { elements, appState, captureUpdate, animateTransforms } =
+        sceneData;
+      // collaborators are part of the app state, and some hosts pass them
+      // as such
+      const collaborators =
+        sceneData.collaborators ??
+        (appState as Partial<AppState> | null | undefined)?.collaborators;
 
       if (captureUpdate) {
         const nextElements = elements ? elements : undefined;
@@ -4976,15 +5132,64 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (elements) {
+        if (animateTransforms) {
+          const now = this.ownerWindow.performance.now();
+          const duration = this.remoteTransforms.update(
+            this.scene.getElementsMapIncludingDeleted(),
+            elements,
+            now,
+            appState ? { ...this.state, ...appState } : this.state,
+            this.elementRenderOffsets,
+          );
+          if (duration !== null && typeof animateTransforms === "object") {
+            this.remoteCursors.glideHeld(
+              animateTransforms.collaboratorId,
+              duration,
+              now,
+            );
+          }
+        }
         this.scene.replaceAllElements(elements);
+        if (!animateTransforms) {
+          this.remoteTransforms.retainUnchanged(
+            this.scene.getNonDeletedElementsMap(),
+          );
+        }
       }
 
+      this.fonts.onSceneUpdated(
+        elements,
+        appState as Pick<AppState, "currentItemFontFamily"> | null,
+      );
+
       if (collaborators) {
-        this.laserTrails.updateCollabTrails(collaborators);
+        this.remoteCursors.syncCollaborators(
+          collaborators,
+          this.ownerWindow.performance.now(),
+        );
+        this.laserTrails.syncCollaborators(collaborators);
+        this.collabLassoTrails.syncCollaborators(collaborators);
         this.setState({ collaborators });
       }
     },
   );
+
+  /**
+   * see {@link ExcalidrawImperativeAPI.updateCollaboratorPointer} for details
+   */
+  public updateCollaboratorPointer = (
+    socketId: SocketId,
+    update: CollaboratorPointerUpdate,
+  ) => {
+    if (this.unmounted) {
+      return;
+    }
+    this.remoteCursors.update(
+      socketId,
+      update,
+      this.ownerWindow.performance.now(),
+    );
+  };
 
   /**
    * see {@link ExcalidrawImperativeAPI.setElementRenderOverrides} for details
@@ -5023,12 +5228,11 @@ class App extends React.Component<AppProps, AppState> {
       this.scene.getElementsMapIncludingDeleted(),
     ) as SceneElementsMap;
 
-    return StoreDelta.applyTo(
-      aggregatedDelta,
-      nextElements,
-      nextAppState,
-      options,
-    );
+    return StoreDelta.applyTo(aggregatedDelta, nextElements, nextAppState, {
+      ...options,
+      // labels re-laid out by the deltas are measured with the host's metrics
+      renderEnvironment: options?.renderEnvironment ?? this.renderEnvironment,
+    });
   };
 
   public mutateElement = <TElement extends Mutable<ExcalidrawElement>>(
@@ -5102,6 +5306,15 @@ class App extends React.Component<AppProps, AppState> {
         return;
       }
 
+      // Keys like Delete pressed in a dialog mustn't reach the canvas behind
+      // it. Ctrl/Cmd shortcuts still do, e.g. to save.
+      if (
+        (!event[KEYS.CTRL_OR_CMD] || isArrowKey(event.key)) &&
+        (event.target as Element | null)?.closest?.('[aria-modal="true"]')
+      ) {
+        return;
+      }
+
       // normalize `event.key` when CapsLock is pressed #2372
 
       if (
@@ -5151,8 +5364,16 @@ class App extends React.Component<AppProps, AppState> {
         }
 
         // Shape switching
-        if (event.key === KEYS.ESCAPE) {
+        if (
+          (event.key === KEYS.ESCAPE || event.key === KEYS.ENTER) &&
+          editorJotaiStore.get(convertElementTypePopupAtom)
+        ) {
+          // only close the popup — don't fall through to deselecting (Esc)
+          // or entering text/line editing (Enter)
+          event.preventDefault();
           this.updateEditorAtom(convertElementTypePopupAtom, null);
+          this.focusContainer();
+          return;
         } else if (
           event.key === KEYS.TAB &&
           (this.ownerDocument.activeElement ===
@@ -5255,6 +5476,8 @@ class App extends React.Component<AppProps, AppState> {
         return;
       }
 
+      this.modifiers.sync(event);
+
       // Handle Alt key for bind mode
       if (event.key === KEYS.ALT) {
         if (this.state.activeTool.type === "bucketfill") {
@@ -5263,9 +5486,18 @@ class App extends React.Component<AppProps, AppState> {
           return;
         } else if (getFeatureFlag("COMPLEX_BINDINGS")) {
           this.handleSkipBindMode();
-        } else {
+        } else if (!event.repeat) {
+          // Alt changes how the point being placed or dragged binds, so re-run
+          // it now instead of on the next pointer move. Auto-repeats change
+          // nothing.
           maybeHandleArrowPointlikeDrag({ app: this, event });
         }
+      }
+
+      // Shift locks the angle of the point being placed or dragged, so
+      // re-run it now instead of on the next pointer move
+      if (event.key === KEYS.SHIFT && !event.repeat) {
+        maybeHandleArrowPointlikeDrag({ app: this, event });
       }
 
       if (this.actionManager.handleKeyDown(event)) {
@@ -5376,35 +5608,22 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (isArrowKey(event.key)) {
-        let selectedElements = this.scene.getSelectedElements({
+        const selectedElements = this.scene.getSelectedElements({
           selectedElementIds: this.state.selectedElementIds,
           includeBoundTextElement: true,
           includeElementsInFrames: true,
         });
-
-        const arrowIdsToRemove = new Set<string>();
-
-        selectedElements
-          .filter((el): el is NonDeleted<ExcalidrawArrowElement> =>
-            isBindingElement(el),
-          )
-          .filter((arrow) => {
-            const startElementNotInSelection =
-              arrow.startBinding &&
-              !selectedElements.some(
-                (el) => el.id === arrow.startBinding?.elementId,
-              );
-            const endElementNotInSelection =
-              arrow.endBinding &&
-              !selectedElements.some(
-                (el) => el.id === arrow.endBinding?.elementId,
-              );
-            return startElementNotInSelection || endElementNotInSelection;
-          })
-          .forEach((arrow) => arrowIdsToRemove.add(arrow.id));
-
-        selectedElements = selectedElements.filter(
-          (el) => !arrowIdsToRemove.has(el.id),
+        const selectedElementIds = new Set(
+          selectedElements.map((element) => element.id),
+        );
+        const frameArrowIds = getFrameArrowIdsToReattach(selectedElements);
+        // arrows bound to unselected elements are moved only by the selected
+        // ones they're bound to (if any), unless their frame moves them
+        const movedElements = selectedElements.filter(
+          (element) =>
+            !isBindingElement(element) ||
+            frameArrowIds.has(element.id) ||
+            !isBoundToElementNotIn(element, selectedElementIds),
         );
 
         const step =
@@ -5429,7 +5648,11 @@ class App extends React.Component<AppProps, AppState> {
           offsetY = step;
         }
 
-        selectedElements.forEach((element) => {
+        movedElements.forEach((element) => {
+          if (frameArrowIds.has(element.id)) {
+            // moved with their frame once the rest has (below)
+            return;
+          }
           this.scene.mutateElement(
             element,
             {
@@ -5440,9 +5663,18 @@ class App extends React.Component<AppProps, AppState> {
           );
 
           updateBoundElements(element, this.scene, {
-            simultaneouslyUpdated: selectedElements,
+            simultaneouslyUpdated: movedElements,
+            renderEnvironment: this.renderEnvironment,
           });
         });
+        moveFrameArrows(frameArrowIds, { x: offsetX, y: offsetY }, this.scene, {
+          renderEnvironment: this.renderEnvironment,
+        });
+        // a moved arrow's ends may have left its frame
+        removeArrowsWithoutEndInFrame(
+          movedElements,
+          this.scene.getNonDeletedElementsMap(),
+        );
 
         this.scene.triggerUpdate();
 
@@ -5581,6 +5813,7 @@ class App extends React.Component<AppProps, AppState> {
   );
 
   private onKeyUp = withBatchedUpdates((event: KeyboardEvent) => {
+    this.modifiers.sync(event);
     if (!this.isInteractionEnabled()) {
       return;
     }
@@ -5595,19 +5828,13 @@ class App extends React.Component<AppProps, AppState> {
         this.cursor.reset();
       } else {
         this.cursor.applyForTool();
-        this.setState({
-          selectedElementIds: makeNextSelectedElementIds({}, this.state),
-          selectedGroupIds: {},
-          editingGroupId: null,
-          activeEmbeddable: null,
-        });
+        this.selection.clear();
       }
       this.pan.setSpaceHeld(false);
     }
 
     if (event.key === KEYS.ALT) {
       this.bucketFill.closeTemporaryEyeDropper();
-      maybeHandleArrowPointlikeDrag({ app: this, event });
     }
 
     if (
@@ -5657,7 +5884,15 @@ class App extends React.Component<AppProps, AppState> {
 
         this.textTool.refresh(event);
       }
-
+    }
+    // Releasing Alt, Shift or Ctrl changes how the point being placed or
+    // dragged binds, so re-run it now instead of on the next pointer move.
+    // Once, after binding is re-enabled above.
+    if (
+      event.key === KEYS.ALT ||
+      event.key === KEYS.SHIFT ||
+      !event[KEYS.CTRL_OR_CMD]
+    ) {
       maybeHandleArrowPointlikeDrag({ app: this, event });
     }
     if (isArrowKey(event.key)) {
@@ -5945,15 +6180,6 @@ class App extends React.Component<AppProps, AppState> {
     gesture.initialScale = null;
   });
 
-  public deselectElements() {
-    this.setState({
-      selectedElementIds: makeNextSelectedElementIds({}, this.state),
-      selectedGroupIds: {},
-      editingGroupId: null,
-      activeEmbeddable: null,
-    });
-  }
-
   // NOTE: Hot path for hit testing, so avoid unnecessary computations
   public getElementAtPosition(
     x: number,
@@ -5990,20 +6216,31 @@ class App extends React.Component<AppProps, AppState> {
       }
       const elementWithHighestZIndex =
         allHitElements[allHitElements.length - 1];
+      const elementsMap = this.scene.getNonDeletedElementsMap();
+      const point = pointFrom<GlobalPoint>(x, y);
+      // when overlapping, we would like to be more precise
+      // this also avoids the need to update past tests
+      const threshold =
+        this.getElementHitThreshold(elementWithHighestZIndex) / 2;
 
       // If we're hitting element with highest z-index only on its bounding box
       // while also hitting other element figure, the latter should be considered.
-      return hitElementItself({
-        point: pointFrom(x, y),
-        element: elementWithHighestZIndex,
-        // when overlapping, we would like to be more precise
-        // this also avoids the need to update past tests
-        threshold: this.getElementHitThreshold(elementWithHighestZIndex) / 2,
-        elementsMap: this.scene.getNonDeletedElementsMap(),
-        frameNameBound: isFrameLikeElement(elementWithHighestZIndex)
-          ? this.frameNameBoundsCache.get(elementWithHighestZIndex)
-          : null,
-      })
+      // Bound text (e.g. an arrow label) counts as hitting the element itself.
+      return hitElementBoundText(
+        point,
+        elementWithHighestZIndex,
+        elementsMap,
+        threshold,
+      ) ||
+        hitElementItself({
+          point,
+          element: elementWithHighestZIndex,
+          threshold,
+          elementsMap,
+          frameNameBound: isFrameLikeElement(elementWithHighestZIndex)
+            ? this.frameNameBoundsCache.get(elementWithHighestZIndex)
+            : null,
+        })
         ? elementWithHighestZIndex
         : allHitElements[allHitElements.length - 2];
     }
@@ -6072,6 +6309,7 @@ class App extends React.Component<AppProps, AppState> {
       // iframe-like elements are rendered as DOM overlays and are not
       // visually clipped by their containing frames
       !isIframeLikeElement(element) &&
+      isFrameClippable(element, elementsMap) &&
       !isCursorInFrame(
         { x, y },
         containingFrame as NonDeleted<ExcalidrawFrameLikeElement>,
@@ -6102,9 +6340,24 @@ class App extends React.Component<AppProps, AppState> {
       this.state.selectedElementIds[element.id] &&
       hasBoundingBox([element], this.state, this.editorInterface)
     ) {
-      // if hitting the bounding box, return early
-      // but if not, we should check for other cases as well (e.g. frame name)
-      if (
+      // An ellipse's wedge is hit on the wedge only (filled or not): its box
+      // is the whole ellipse's, which the other wedges of a pie share.
+      if (isEllipseArcElement(element)) {
+        if (
+          hitElementItself({
+            point: pointFrom(x, y),
+            element,
+            threshold: this.getElementHitThreshold(element),
+            elementsMap: this.scene.getNonDeletedElementsMap(),
+            overrideShouldTestInside: true,
+          })
+        ) {
+          return true;
+        }
+        // (its label, which can reach outside of it, is checked below)
+      } else if (
+        // if hitting the bounding box, return early
+        // but if not, we should check for other cases as well (e.g. frame name)
         hitElementBoundingBox(
           pointFrom(x, y),
           element,
@@ -6121,6 +6374,7 @@ class App extends React.Component<AppProps, AppState> {
       pointFrom(x, y),
       element,
       this.scene.getNonDeletedElementsMap(),
+      this.getElementHitThreshold(element),
     );
     if (hitBoundTextOfElement) {
       return true;
@@ -6144,7 +6398,7 @@ class App extends React.Component<AppProps, AppState> {
     });
   };
 
-  private finishImageCropping = () => {
+  finishImageCropping = () => {
     if (this.state.croppingElementId) {
       this.store.scheduleCapture();
       this.setState({
@@ -6193,6 +6447,16 @@ class App extends React.Component<AppProps, AppState> {
       !this.isInteractionEnabled() ||
       this.state.editingTextElement ||
       !this.shouldHandleBrowserCanvasDoubleClick(event.type)
+    ) {
+      return;
+    }
+    // alt-clicks cycle the selection, so their double-click does nothing
+    // (autoshape doesn't select, alt is its free-text-at-point escape hatch;
+    // the crop editor doesn't cycle, alt mirrors the sides it uncrops)
+    if (
+      event.altKey &&
+      this.state.activeTool.type !== "autoshape" &&
+      !this.state.croppingElementId
     ) {
       return;
     }
@@ -6306,7 +6570,16 @@ class App extends React.Component<AppProps, AppState> {
     }
 
     if (selectedElements.length === 1 && isImageElement(selectedElements[0])) {
-      this.startImageCropping(selectedElements[0]);
+      if (
+        !this.selectionTool.maybeUncropSides(
+          selectedElements[0],
+          sceneX,
+          sceneY,
+          event.altKey,
+        )
+      ) {
+        this.startImageCropping(selectedElements[0]);
+      }
       return;
     }
 
@@ -6420,7 +6693,7 @@ class App extends React.Component<AppProps, AppState> {
     ];
   };
 
-  private getElementLinkAtPosition = (
+  getElementLinkAtPosition = (
     scenePointer: Readonly<{ x: number; y: number }>,
     hitElementMightBeLocked: NonDeletedExcalidrawElement | null,
   ): NonDeletedExcalidrawElement | undefined => {
@@ -6495,7 +6768,7 @@ class App extends React.Component<AppProps, AppState> {
       this.editorInterface.formFactor === "phone",
     );
     if (lastPointerDownHittingLinkIcon && lastPointerUpHittingLinkIcon) {
-      hideHyperlinkToolip();
+      hideHyperlinkToolip(this.host.hyperlinkTooltipOwner);
       let url = this.hitLinkElement.link;
       if (url) {
         url = normalizeLink(url);
@@ -6539,10 +6812,12 @@ class App extends React.Component<AppProps, AppState> {
         this.hitLinkElement,
         this.state,
         this.scene.getNonDeletedElementsMap(),
+        this.ownerDocument,
+        this.host.hyperlinkTooltipOwner,
       );
       return true;
     }
-    hideHyperlinkToolip();
+    hideHyperlinkToolip(this.host.hyperlinkTooltipOwner);
     return false;
   };
 
@@ -6726,9 +7001,7 @@ class App extends React.Component<AppProps, AppState> {
     return topLayerFrame;
   };
 
-  private updateFrameToHighlight = (
-    frameToHighlight: AppState["frameToHighlight"],
-  ) => {
+  updateFrameToHighlight = (frameToHighlight: AppState["frameToHighlight"]) => {
     if (this.state.frameToHighlight !== frameToHighlight) {
       this.setState({ frameToHighlight });
     }
@@ -6826,6 +7099,8 @@ class App extends React.Component<AppProps, AppState> {
     }
     this.savePointer(event.clientX, event.clientY, this.state.cursorButton);
     this.lastPointerMoveEvent = event.nativeEvent;
+    // corrects a missed keydown/keyup (e.g. pressed outside the editor)
+    this.modifiers.sync(event);
     const scenePointer = viewportCoordsToSceneCoords(event, this.state);
     const { x: scenePointerX, y: scenePointerY } = scenePointer;
     this.lastPointerMoveCoords = {
@@ -6849,7 +7124,8 @@ class App extends React.Component<AppProps, AppState> {
       !this.state.newElement &&
       !this.state.selectionElement &&
       !this.state.selectedElementsAreBeingDragged &&
-      !this.state.multiElement
+      !this.state.multiElement &&
+      !this.ellipseArc.draggedSide
     ) {
       if (isOverScrollBar) {
         this.cursor.set(CURSOR_TYPE.AUTO);
@@ -6967,16 +7243,25 @@ class App extends React.Component<AppProps, AppState> {
           this.state.zoom,
         );
         if (hoveredElement) {
+          // An elbow arrow started here with Alt held binds inside, where
+          // there are no midpoints to snap to
+          const inside =
+            arrow.elbowed &&
+            event.altKey &&
+            isPointInElement(globalPoint, hoveredElement, elementsMap);
           this.setState({
             suggestedBinding: {
               element: hoveredElement,
-              midPoint: getSnapOutlineMidPoint(
-                globalPoint,
-                hoveredElement,
-                elementsMap,
-                this.state.zoom,
-                arrow,
-              ),
+              inside,
+              midPoint: inside
+                ? undefined
+                : getSnapOutlineMidPoint(
+                    globalPoint,
+                    hoveredElement,
+                    elementsMap,
+                    this.state.zoom,
+                    arrow,
+                  ),
             },
           });
         } else if (this.state.suggestedBinding) {
@@ -7109,6 +7394,10 @@ class App extends React.Component<AppProps, AppState> {
         );
         if (newState) {
           this.setState(newState);
+        } else if (this.state.newElement?.id === multiElement.id) {
+          // a new linear element is mutated without informing the scene,
+          // so nothing else re-renders it on the new element canvas
+          this.triggerRender();
         }
       }
 
@@ -7157,8 +7446,6 @@ class App extends React.Component<AppProps, AppState> {
       return;
     }
 
-    const elements = this.scene.getNonDeletedElements();
-
     const selectedElements = this.scene.getSelectedElements(this.state);
 
     if (
@@ -7168,14 +7455,31 @@ class App extends React.Component<AppProps, AppState> {
       return;
     }
 
-    if (
-      selectedElements.length === 1 &&
-      !isOverScrollBar &&
-      !this.state.selectedLinearElement?.isEditing
-    ) {
+    const ellipseArcSideCursor = this.ellipseArc.getSideCursorAt(
+      selectedElements,
+      scenePointer,
+      event.pointerType,
+    );
+    if (ellipseArcSideCursor) {
+      this.cursor.set(ellipseArcSideCursor);
+      return;
+    }
+
+    const editedTextResizeHandle =
+      this.text.getEditedTextResizeHandleAt(scenePointer);
+    if (editedTextResizeHandle) {
+      this.cursor.set(getCursorForResizingElement(editedTextResizeHandle));
+      return;
+    }
+
+    if (!isOverScrollBar) {
       // for linear elements, we'd like to prioritize point dragging over edge resizing
       // therefore, we update and check hovered point index first
-      if (this.state.selectedLinearElement) {
+      if (
+        selectedElements.length === 1 &&
+        !this.state.selectedLinearElement?.isEditing &&
+        this.state.selectedLinearElement
+      ) {
         this.handleHoverSelectedLinearElement(
           this.state.selectedLinearElement,
           scenePointerX,
@@ -7183,59 +7487,14 @@ class App extends React.Component<AppProps, AppState> {
         );
       }
 
-      if (
-        (!this.state.selectedLinearElement ||
-          this.state.selectedLinearElement.hoverPointIndex === -1) &&
-        this.state.openDialog?.name !== "elementLinkSelector" &&
-        !(selectedElements.length === 1 && isElbowArrow(selectedElements[0])) &&
-        // HACK: Disable transform handles for linear elements on mobile until a
-        // better way of showing them is found
-        !(
-          isLinearElement(selectedElements[0]) &&
-          (this.editorInterface.userAgent.isMobileDevice ||
-            selectedElements[0].points.length === 2)
-        )
-      ) {
-        const elementWithTransformHandleType =
-          getElementWithTransformHandleType(
-            elements,
-            this.state,
-            scenePointerX,
-            scenePointerY,
-            this.state.zoom,
-            event.pointerType,
-            this.scene.getNonDeletedElementsMap(),
-            this.editorInterface,
-          );
-        if (
-          elementWithTransformHandleType &&
-          elementWithTransformHandleType.transformHandleType
-        ) {
-          this.cursor.set(
-            getCursorForResizingElement(elementWithTransformHandleType),
-          );
-          return;
-        }
-      }
-    } else if (
-      selectedElements.length > 1 &&
-      !isOverScrollBar &&
-      this.state.openDialog?.name !== "elementLinkSelector"
-    ) {
-      const transformHandleType = getTransformHandleTypeFromCoords(
-        getCommonBounds(selectedElements),
+      const transformHandle = this.selectionTool.getTransformHandleAt(
+        selectedElements,
         scenePointerX,
         scenePointerY,
-        this.state.zoom,
         event.pointerType,
-        this.editorInterface,
       );
-      if (transformHandleType) {
-        this.cursor.set(
-          getCursorForResizingElement({
-            transformHandleType,
-          }),
-        );
+      if (transformHandle) {
+        this.cursor.set(getCursorForResizingElement(transformHandle));
         return;
       }
     }
@@ -7289,7 +7548,7 @@ class App extends React.Component<AppProps, AppState> {
         this.cursor.set(this.textTool.cursorFor(textToolTarget));
       } else if (
         !event[KEYS.CTRL_OR_CMD] &&
-        this.isHittingCommonBoundingBoxOfSelectedElements(
+        this.selection.isHittingCommonBoundingBoxOfSelectedElements(
           scenePointer,
           selectedElements,
         )
@@ -7309,7 +7568,7 @@ class App extends React.Component<AppProps, AppState> {
       ) {
         if (
           (hitElement ||
-            this.isHittingCommonBoundingBoxOfSelectedElements(
+            this.selection.isHittingCommonBoundingBoxOfSelectedElements(
               scenePointer,
               selectedElements,
             )) &&
@@ -7381,14 +7640,6 @@ class App extends React.Component<AppProps, AppState> {
 
     this.elementsPendingErasure = new Set(elementsToErase);
     this.triggerRender();
-  };
-
-  // set touch moving for mobile context menu
-  private handleTouchMove = (event: React.TouchEvent<HTMLCanvasElement>) => {
-    if (!this.isInteractionEnabled()) {
-      return;
-    }
-    invalidateContextMenu = true;
   };
 
   /**
@@ -7667,26 +7918,17 @@ class App extends React.Component<AppProps, AppState> {
     if (selection?.anchorNode) {
       selection.removeAllRanges();
     }
-    this.maybeOpenContextMenuAfterPointerDownOnTouchDevices(event);
+    this.contextMenu.handlePointerDown(event);
 
     //fires only once, if pen is detected, penMode is enabled
     //the user can disable this by toggling the penMode button
     if (!this.state.penDetected && event.pointerType === "pen") {
-      this.setState((prevState) => {
+      this.setState(() => {
         return {
           penMode: true,
           penDetected: true,
           currentItemStrokeVariability: "variable",
         };
-      });
-    }
-
-    if (
-      !this.editorInterface.isTouchScreen &&
-      ["pen", "touch"].includes(event.pointerType)
-    ) {
-      this.editorInterface = updateObject(this.editorInterface, {
-        isTouchScreen: true,
       });
     }
 
@@ -7798,9 +8040,21 @@ class App extends React.Component<AppProps, AppState> {
       return;
     }
 
-    this.clearSelectionIfNotUsingSelection();
+    if (
+      this.ellipseArc.handleSidePointerDown(
+        selectedElements,
+        pointerDownState.origin,
+        event,
+      )
+    ) {
+      return;
+    }
 
-    if (this.handleSelectionOnPointerDown(event, pointerDownState)) {
+    this.selectionTool.clearSelectionIfNotUsingSelection();
+
+    if (
+      this.selectionTool.handleSelectionOnPointerDown(event, pointerDownState)
+    ) {
       return;
     }
 
@@ -7819,7 +8073,7 @@ class App extends React.Component<AppProps, AppState> {
     if (this.state.activeTool.type === "lasso") {
       const hitSelectedElement =
         pointerDownState.hit.element &&
-        this.isASelectedElement(pointerDownState.hit.element);
+        this.selection.isASelectedElement(pointerDownState.hit.element);
       const shouldForceLassoReselect =
         event.altKey &&
         event[KEYS.CTRL_OR_CMD] &&
@@ -7851,89 +8105,7 @@ class App extends React.Component<AppProps, AppState> {
         pointerDownState.hit.element &&
         !hitSelectedElement
       ) {
-        this.setState((prevState) => {
-          const nextSelectedElementIds: { [id: string]: true } = {
-            ...prevState.selectedElementIds,
-            [pointerDownState.hit.element!.id]: true,
-          };
-
-          const previouslySelectedElements: ExcalidrawElement[] = [];
-
-          Object.keys(prevState.selectedElementIds).forEach((id) => {
-            const element = this.scene.getElement(id);
-            element && previouslySelectedElements.push(element);
-          });
-
-          const hitElement = pointerDownState.hit.element!;
-
-          // if hitElement is frame-like, deselect all of its elements
-          // if they are selected
-          if (isFrameLikeElement(hitElement)) {
-            getFrameChildren(previouslySelectedElements, hitElement.id).forEach(
-              (element) => {
-                delete nextSelectedElementIds[element.id];
-              },
-            );
-          } else if (hitElement.frameId) {
-            // if hitElement is in a frame and its frame has been selected
-            // disable selection for the given element
-            if (nextSelectedElementIds[hitElement.frameId]) {
-              delete nextSelectedElementIds[hitElement.id];
-            }
-          } else {
-            // hitElement is neither a frame nor an element in a frame
-            // but since hitElement could be in a group with some frames
-            // this means selecting hitElement will have the frames selected as well
-            // because we want to keep the invariant:
-            // - frames and their elements are not selected at the same time
-            // we deselect elements in those frames that were previously selected
-
-            const groupIds = hitElement.groupIds;
-            const framesInGroups = new Set(
-              groupIds
-                .flatMap((gid) =>
-                  getElementsInGroup(this.scene.getNonDeletedElements(), gid),
-                )
-                .filter((element) => isFrameLikeElement(element))
-                .map((frame) => frame.id),
-            );
-
-            if (framesInGroups.size > 0) {
-              previouslySelectedElements.forEach((element) => {
-                if (element.frameId && framesInGroups.has(element.frameId)) {
-                  // deselect element and groups containing the element
-                  delete nextSelectedElementIds[element.id];
-                  element.groupIds
-                    .flatMap((gid) =>
-                      getElementsInGroup(
-                        this.scene.getNonDeletedElements(),
-                        gid,
-                      ),
-                    )
-                    .forEach((element) => {
-                      delete nextSelectedElementIds[element.id];
-                    });
-                }
-              });
-            }
-          }
-
-          return {
-            ...selectGroupsForSelectedElements(
-              {
-                editingGroupId: prevState.editingGroupId,
-                selectedElementIds: nextSelectedElementIds,
-              },
-              this.scene.getNonDeletedElements(),
-              prevState,
-              this,
-            ),
-            showHyperlinkPopup:
-              hitElement.link || isEmbeddableElement(hitElement)
-                ? "info"
-                : false,
-          };
-        });
+        this.selection.add(pointerDownState.hit.element);
         pointerDownState.hit.wasAddedToSelection = true;
       }
     } else if (this.state.activeTool.type === "text") {
@@ -8096,37 +8268,6 @@ class App extends React.Component<AppProps, AppState> {
     }
   };
 
-  private maybeOpenContextMenuAfterPointerDownOnTouchDevices = (
-    event: React.PointerEvent<HTMLElement>,
-  ): void => {
-    // deal with opening context menu on touch devices
-    if (event.pointerType === "touch") {
-      invalidateContextMenu = false;
-
-      if (touchTimeout) {
-        // If there's already a touchTimeout, this means that there's another
-        // touch down and we are doing another touch, so we shouldn't open the
-        // context menu.
-        invalidateContextMenu = true;
-      } else {
-        // open the context menu with the first touch's clientX and clientY
-        // if the touch is not moving
-        touchTimeout = this.ownerWindow.setTimeout(() => {
-          touchTimeout = 0;
-          if (!invalidateContextMenu) {
-            this.handleCanvasContextMenu(event);
-          }
-        }, TOUCH_CTX_MENU_TIMEOUT);
-      }
-    }
-  };
-
-  private resetContextMenuTimer = () => {
-    clearTimeout(touchTimeout);
-    touchTimeout = 0;
-    invalidateContextMenu = false;
-  };
-
   /**
    * pointerup may not fire in certian cases (user tabs away...), so in order
    * to properly cleanup pointerdown state, we need to fire any hanging
@@ -8134,7 +8275,7 @@ class App extends React.Component<AppProps, AppState> {
    */
   private maybeCleanupAfterMissingPointerUp = (event: PointerEvent | null) => {
     this.pan.end();
-    lastPointerUp?.();
+    this.host.runPendingPointerUp();
     this.missingPointerEventCleanupEmitter.trigger(event).clear();
   };
 
@@ -8275,12 +8416,13 @@ class App extends React.Component<AppProps, AppState> {
         element: null,
         allHitElements: [],
         wasAddedToSelection: false,
+        cycleTarget: null,
         hasBeenDuplicated: false,
         advancedListMarkers: [],
         editedTextId: this.duplicate.handedOverTextId,
         arrowLabel: false,
         hasHitCommonBoundingBoxOfSelectedElements:
-          this.isHittingCommonBoundingBoxOfSelectedElements(
+          this.selection.isHittingCommonBoundingBoxOfSelectedElements(
             origin,
             selectedElements,
           ),
@@ -8289,6 +8431,7 @@ class App extends React.Component<AppProps, AppState> {
         hasOccurred: false,
         offset: null,
         origin: { ...origin },
+        lastOffset: { x: 0, y: 0 },
         blockDragging: false,
       },
       eventListeners: {
@@ -8323,9 +8466,9 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       this.handlePointerMoveOverScrollbars(event, pointerDownState);
-    });
+    }, this.ownerWindow);
     const onPointerUp = withBatchedUpdates(() => {
-      lastPointerUp = null;
+      this.host.setPointerUp(null);
       isDraggingScrollBar = false;
       this.cursor.applyForTool();
       this.setState({
@@ -8337,502 +8480,11 @@ class App extends React.Component<AppProps, AppState> {
       onPointerMove.flush();
     });
 
-    lastPointerUp = onPointerUp;
+    this.host.setPointerUp(onPointerUp);
 
     this.ownerWindow.addEventListener(EVENT.POINTER_MOVE, onPointerMove);
     this.ownerWindow.addEventListener(EVENT.POINTER_UP, onPointerUp);
     return true;
-  }
-
-  private clearSelectionIfNotUsingSelection = (): void => {
-    if (!isSelectionLikeTool(this.state.activeTool.type)) {
-      this.setState({
-        selectedElementIds: makeNextSelectedElementIds({}, this.state),
-        selectedGroupIds: {},
-        editingGroupId: null,
-        activeEmbeddable: null,
-      });
-    }
-  };
-
-  /**
-   * @returns whether the pointer event has been completely handled
-   */
-  private handleSelectionOnPointerDown = (
-    event: React.PointerEvent<HTMLElement>,
-    pointerDownState: PointerDownState,
-  ): boolean => {
-    if (isSelectionLikeTool(this.state.activeTool.type)) {
-      if (this.duplicate.hitEditedElement(pointerDownState)) {
-        return false;
-      }
-
-      const elements = this.scene.getNonDeletedElements();
-      const elementsMap = this.scene.getNonDeletedElementsMap();
-      const selectedElements = this.scene.getSelectedElements(this.state);
-
-      if (
-        selectedElements.length === 1 &&
-        !this.state.selectedLinearElement?.isEditing &&
-        !isElbowArrow(selectedElements[0]) &&
-        !(
-          isLinearElement(selectedElements[0]) &&
-          (this.editorInterface.userAgent.isMobileDevice ||
-            selectedElements[0].points.length === 2)
-        ) &&
-        !(
-          this.state.selectedLinearElement &&
-          this.state.selectedLinearElement.hoverPointIndex !== -1
-        )
-      ) {
-        const elementWithTransformHandleType =
-          getElementWithTransformHandleType(
-            elements,
-            this.state,
-            pointerDownState.origin.x,
-            pointerDownState.origin.y,
-            this.state.zoom,
-            event.pointerType,
-            this.scene.getNonDeletedElementsMap(),
-            this.editorInterface,
-          );
-        if (elementWithTransformHandleType != null) {
-          if (
-            elementWithTransformHandleType.transformHandleType === "rotation"
-          ) {
-            this.setState({
-              resizingElement: elementWithTransformHandleType.element,
-            });
-            pointerDownState.resize.handleType =
-              elementWithTransformHandleType.transformHandleType;
-          } else if (this.state.croppingElementId) {
-            pointerDownState.resize.handleType =
-              elementWithTransformHandleType.transformHandleType;
-          } else {
-            this.setState({
-              resizingElement: elementWithTransformHandleType.element,
-            });
-            pointerDownState.resize.handleType =
-              elementWithTransformHandleType.transformHandleType;
-          }
-        }
-      } else if (selectedElements.length > 1) {
-        pointerDownState.resize.handleType = getTransformHandleTypeFromCoords(
-          getCommonBounds(selectedElements),
-          pointerDownState.origin.x,
-          pointerDownState.origin.y,
-          this.state.zoom,
-          event.pointerType,
-          this.editorInterface,
-        );
-      }
-      if (pointerDownState.resize.handleType) {
-        pointerDownState.resize.isResizing = true;
-        pointerDownState.resize.offset = tupleToCoors(
-          getResizeOffsetXY(
-            pointerDownState.resize.handleType,
-            selectedElements,
-            elementsMap,
-            pointerDownState.origin.x,
-            pointerDownState.origin.y,
-          ),
-        );
-        if (
-          selectedElements.length === 1 &&
-          isLinearElement(selectedElements[0]) &&
-          selectedElements[0].points.length === 2
-        ) {
-          pointerDownState.resize.arrowDirection = getResizeArrowDirection(
-            pointerDownState.resize.handleType,
-            selectedElements[0],
-          );
-        }
-      } else {
-        if (this.state.selectedLinearElement) {
-          const linearElementEditor = this.state.selectedLinearElement;
-          const ret = LinearElementEditor.handlePointerDown(
-            event,
-            this,
-            this.store,
-            pointerDownState.origin,
-            linearElementEditor,
-            this.scene,
-          );
-
-          if (ret.hitElement) {
-            pointerDownState.hit.element = ret.hitElement;
-          }
-          pointerDownState.hit.arrowLabel = ret.hitBoundText;
-          if (ret.linearElementEditor) {
-            this.setState({ selectedLinearElement: ret.linearElementEditor });
-          }
-          if (ret.didAddPoint) {
-            return true;
-          }
-
-          // Also check at current pointer position if focus point is being hovered
-          // (in case we're clicking directly without a prior move event)
-          const elementsMap = this.scene.getNonDeletedElementsMap();
-          const arrow = LinearElementEditor.getElement(
-            linearElementEditor.elementId,
-            elementsMap,
-          ) as any;
-
-          if (arrow && isBindingElement(arrow)) {
-            const {
-              hitFocusPoint,
-              pointerOffset,
-              arrowOtherEndpointInitialBinding,
-            } = handleFocusPointPointerDown(
-              arrow,
-              pointerDownState,
-              elementsMap,
-              this.state,
-            );
-
-            // If focus point is hit, update state and prevent element selection
-            if (hitFocusPoint) {
-              this.setState({
-                selectedLinearElement: {
-                  ...linearElementEditor,
-                  hoveredFocusPointBinding: hitFocusPoint,
-                  draggedFocusPointBinding: hitFocusPoint,
-                  pointerOffset,
-                  initialState: {
-                    ...linearElementEditor.initialState,
-                    arrowOtherEndpointInitialBinding,
-                  },
-                },
-              });
-              return false;
-            }
-          }
-        }
-
-        const allHitElements = this.getElementsAtPosition(
-          pointerDownState.origin.x,
-          pointerDownState.origin.y,
-          {
-            includeLockedElements: true,
-          },
-        );
-        const unlockedHitElements = allHitElements.filter((e) => !e.locked);
-
-        // Cannot set preferSelected in getElementAtPosition as we do in pointer move; consider:
-        // A & B: both unlocked, A selected, B on top, A & B overlaps in some way
-        // we want to select B when clicking on the overlapping area
-        const hitElementMightBeLocked = this.getElementAtPosition(
-          pointerDownState.origin.x,
-          pointerDownState.origin.y,
-          {
-            allHitElements,
-          },
-        );
-
-        if (
-          !hitElementMightBeLocked ||
-          hitElementMightBeLocked.id !== this.state.activeLockedId
-        ) {
-          this.setState({
-            activeLockedId: null,
-          });
-        }
-
-        if (
-          hitElementMightBeLocked &&
-          hitElementMightBeLocked.locked &&
-          !unlockedHitElements.some(
-            (el) => this.state.selectedElementIds[el.id],
-          )
-        ) {
-          pointerDownState.hit.element = null;
-        } else {
-          // hitElement may already be set above, so check first
-          pointerDownState.hit.element =
-            pointerDownState.hit.element ??
-            this.getElementAtPosition(
-              pointerDownState.origin.x,
-              pointerDownState.origin.y,
-            );
-        }
-
-        this.hitLinkElement = this.getElementLinkAtPosition(
-          pointerDownState.origin,
-          hitElementMightBeLocked,
-        );
-
-        if (this.hitLinkElement) {
-          return true;
-        }
-
-        if (
-          this.state.croppingElementId &&
-          pointerDownState.hit.element?.id !== this.state.croppingElementId
-        ) {
-          this.finishImageCropping();
-        }
-
-        if (pointerDownState.hit.element) {
-          // Early return if pointer is hitting link icon
-          const hitLinkElement = this.getElementLinkAtPosition(
-            {
-              x: pointerDownState.origin.x,
-              y: pointerDownState.origin.y,
-            },
-            pointerDownState.hit.element,
-          );
-          if (hitLinkElement) {
-            return false;
-          }
-        }
-
-        // For overlapped elements one position may hit
-        // multiple elements
-        pointerDownState.hit.allHitElements = unlockedHitElements;
-
-        const hitElement = pointerDownState.hit.element;
-        const someHitElementIsSelected =
-          pointerDownState.hit.allHitElements.some((element) =>
-            this.isASelectedElement(element),
-          ) ||
-          // the selected linear element's point handles, midpoint knob and
-          // label extend beyond its own hit area, so a hit reported by
-          // `LinearElementEditor.handlePointerDown` counts even when the
-          // position-based hit test above missed the element
-          (hitElement !== null && this.isASelectedElement(hitElement));
-        if (
-          (hitElement === null || !someHitElementIsSelected) &&
-          !event.shiftKey &&
-          !pointerDownState.hit.hasHitCommonBoundingBoxOfSelectedElements &&
-          (!this.state.selectedLinearElement?.isEditing ||
-            (hitElement &&
-              hitElement?.id !== this.state.selectedLinearElement?.elementId))
-        ) {
-          this.clearSelection(hitElement);
-        }
-
-        if (this.state.selectedLinearElement?.isEditing) {
-          this.setState((prevState) => ({
-            selectedLinearElement: prevState.selectedLinearElement
-              ? {
-                  ...prevState.selectedLinearElement,
-                  isEditing:
-                    !!hitElement &&
-                    hitElement.id ===
-                      this.state.selectedLinearElement?.elementId,
-                }
-              : null,
-            selectedElementIds: prevState.selectedLinearElement
-              ? makeNextSelectedElementIds(
-                  {
-                    [prevState.selectedLinearElement.elementId]: true,
-                  },
-                  this.state,
-                )
-              : makeNextSelectedElementIds({}, prevState),
-          }));
-          // If we click on something
-        } else if (hitElement != null) {
-          // == deep selection ==
-          // on CMD/CTRL, drill down to hit element regardless of groups etc.
-          if (event[KEYS.CTRL_OR_CMD]) {
-            if (event.altKey) {
-              // ctrl + alt means we're lasso selecting - start lasso trail and switch to lasso tool
-
-              // Close any open dialogs that might interfere with lasso selection
-              if (this.state.openDialog?.name === "elementLinkSelector") {
-                this.setOpenDialog(null);
-              }
-              this.lassoTrail.startPath(
-                pointerDownState.origin.x,
-                pointerDownState.origin.y,
-                event.shiftKey,
-              );
-              this.setActiveTool({ type: "lasso", fromSelection: true });
-              return false;
-            }
-            if (!this.state.selectedElementIds[hitElement.id]) {
-              pointerDownState.hit.wasAddedToSelection = true;
-            }
-            this.setState((prevState) => ({
-              ...editGroupForSelectedElement(prevState, hitElement),
-              previousSelectedElementIds: this.state.selectedElementIds,
-            }));
-            // mark as not completely handled so as to allow dragging etc.
-            return false;
-          }
-
-          // deselect if item is selected
-          // if shift is not clicked, this will always return true
-          // otherwise, it will trigger selection based on current
-          // state of the box
-          if (!this.state.selectedElementIds[hitElement.id]) {
-            // if we are currently editing a group, exiting editing mode and deselect the group.
-            if (
-              this.state.editingGroupId &&
-              !isElementInGroup(hitElement, this.state.editingGroupId)
-            ) {
-              this.setState({
-                selectedElementIds: makeNextSelectedElementIds({}, this.state),
-                selectedGroupIds: {},
-                editingGroupId: null,
-                activeEmbeddable: null,
-              });
-            }
-
-            // Add hit element to selection. At this point if we're not holding
-            // SHIFT the previously selected element(s) were deselected above
-            // (make sure you use setState updater to use latest state)
-            // With shift-selection, we want to make sure that frames and their containing
-            // elements are not selected at the same time.
-            if (
-              !someHitElementIsSelected &&
-              !pointerDownState.hit.hasHitCommonBoundingBoxOfSelectedElements
-            ) {
-              this.setState((prevState) => {
-                let nextSelectedElementIds: { [id: string]: true } = {
-                  ...prevState.selectedElementIds,
-                  [hitElement.id]: true,
-                };
-
-                const previouslySelectedElements: ExcalidrawElement[] = [];
-
-                Object.keys(prevState.selectedElementIds).forEach((id) => {
-                  const element = this.scene.getElement(id);
-                  element && previouslySelectedElements.push(element);
-                });
-
-                // if hitElement is frame-like, deselect all of its elements
-                // if they are selected
-                if (isFrameLikeElement(hitElement)) {
-                  getFrameChildren(
-                    previouslySelectedElements,
-                    hitElement.id,
-                  ).forEach((element) => {
-                    delete nextSelectedElementIds[element.id];
-                  });
-                } else if (hitElement.frameId) {
-                  // if hitElement is in a frame and its frame has been selected
-                  // disable selection for the given element
-                  if (nextSelectedElementIds[hitElement.frameId]) {
-                    delete nextSelectedElementIds[hitElement.id];
-                  }
-                } else {
-                  // hitElement is neither a frame nor an element in a frame
-                  // but since hitElement could be in a group with some frames
-                  // this means selecting hitElement will have the frames selected as well
-                  // because we want to keep the invariant:
-                  // - frames and their elements are not selected at the same time
-                  // we deselect elements in those frames that were previously selected
-
-                  const groupIds = hitElement.groupIds;
-                  const framesInGroups = new Set(
-                    groupIds
-                      .flatMap((gid) =>
-                        getElementsInGroup(
-                          this.scene.getNonDeletedElements(),
-                          gid,
-                        ),
-                      )
-                      .filter((element) => isFrameLikeElement(element))
-                      .map((frame) => frame.id),
-                  );
-
-                  if (framesInGroups.size > 0) {
-                    previouslySelectedElements.forEach((element) => {
-                      if (
-                        element.frameId &&
-                        framesInGroups.has(element.frameId)
-                      ) {
-                        // deselect element and groups containing the element
-                        delete nextSelectedElementIds[element.id];
-                        element.groupIds
-                          .flatMap((gid) =>
-                            getElementsInGroup(
-                              this.scene.getNonDeletedElements(),
-                              gid,
-                            ),
-                          )
-                          .forEach((element) => {
-                            delete nextSelectedElementIds[element.id];
-                          });
-                      }
-                    });
-                  }
-                }
-
-                // Finally, in shape selection mode, we'd like to
-                // keep only one shape or group selected at a time.
-                // This means, if the hitElement is a different shape or group
-                // than the previously selected ones, we deselect the previous ones
-                // and select the hitElement
-                if (prevState.openDialog?.name === "elementLinkSelector") {
-                  if (
-                    !hitElement.groupIds.some(
-                      (gid) => prevState.selectedGroupIds[gid],
-                    )
-                  ) {
-                    nextSelectedElementIds = {
-                      [hitElement.id]: true,
-                    };
-                  }
-                }
-
-                return {
-                  ...selectGroupsForSelectedElements(
-                    {
-                      editingGroupId: prevState.editingGroupId,
-                      selectedElementIds: nextSelectedElementIds,
-                    },
-                    this.scene.getNonDeletedElements(),
-                    prevState,
-                    this,
-                  ),
-                  showHyperlinkPopup:
-                    hitElement.link || isEmbeddableElement(hitElement)
-                      ? "info"
-                      : false,
-                };
-              });
-              pointerDownState.hit.wasAddedToSelection = true;
-            }
-          }
-        }
-
-        this.setState({
-          previousSelectedElementIds: this.state.selectedElementIds,
-        });
-      }
-    }
-    return false;
-  };
-
-  private isASelectedElement(hitElement: ExcalidrawElement | null): boolean {
-    return hitElement != null && this.state.selectedElementIds[hitElement.id];
-  }
-
-  private isHittingCommonBoundingBoxOfSelectedElements(
-    point: Readonly<{ x: number; y: number }>,
-    selectedElements: readonly ExcalidrawElement[],
-  ): boolean {
-    if (selectedElements.length < 2) {
-      return false;
-    }
-
-    // How many pixels off the shape boundary we still consider a hit
-    const threshold = Math.max(
-      DEFAULT_COLLISION_THRESHOLD / this.state.zoom.value,
-      1,
-    );
-    const boundsPadding =
-      (DEFAULT_TRANSFORM_HANDLE_SPACING * 2) / this.state.zoom.value;
-    const [x1, y1, x2, y2] = getCommonBounds(selectedElements);
-    return (
-      point.x > x1 - boundsPadding - threshold &&
-      point.x < x2 + boundsPadding + threshold &&
-      point.y > y1 - boundsPadding - threshold &&
-      point.y < y2 + boundsPadding + threshold
-    );
   }
 
   private handleFreeDrawElementOnPointerDown = (
@@ -9293,6 +8945,21 @@ class App extends React.Component<AppProps, AppState> {
         );
       }
 
+      const elbowDragEnclosingIds = isElbowArrow(element)
+        ? getElbowDragEnclosingIds(
+            pointFrom<GlobalPoint>(gridX, gridY),
+            element.startBinding,
+            this.scene.getNonDeletedElements(),
+            elementsMap,
+            this.state.zoom,
+          )
+        : null;
+
+      // An elbow arrow's start bound inside (Alt held, or started inside an
+      // enclosing element) has no midpoints to snap to
+      const startsInside =
+        isElbowArrow(element) && element.startBinding?.mode === "inside";
+
       // NOTE: We need the flushSync here for the
       // delayed bind mode change to see the right state
       // (specifically the `newElement`)
@@ -9318,6 +8985,7 @@ class App extends React.Component<AppProps, AppState> {
                   pointerDownState.origin.x,
                   pointerDownState.origin.y,
                 ),
+                elbowDragEnclosingIds,
               },
             };
           }
@@ -9334,13 +9002,16 @@ class App extends React.Component<AppProps, AppState> {
               boundElement && isBindingElement(element)
                 ? {
                     element: boundElement,
-                    midPoint: getSnapOutlineMidPoint(
-                      point,
-                      boundElement,
-                      elementsMap,
-                      this.state.zoom,
-                      element,
-                    ),
+                    inside: startsInside,
+                    midPoint: startsInside
+                      ? undefined
+                      : getSnapOutlineMidPoint(
+                          point,
+                          boundElement,
+                          elementsMap,
+                          this.state.zoom,
+                          element,
+                        ),
                   }
                 : null,
             selectedElementIds: nextSelectedElementIds,
@@ -9535,7 +9206,7 @@ class App extends React.Component<AppProps, AppState> {
     pointerDownState: PointerDownState,
   ): (event: KeyboardEvent) => void {
     return withBatchedUpdates((event: KeyboardEvent) => {
-      if (this.maybeHandleResize(pointerDownState, event)) {
+      if (this.selectionTool.maybeHandleResize(pointerDownState, event)) {
         return;
       }
       this.maybeDragNewGenericElement(pointerDownState, event);
@@ -9547,8 +9218,10 @@ class App extends React.Component<AppProps, AppState> {
   ): (event: KeyboardEvent) => void {
     return withBatchedUpdates((event: KeyboardEvent) => {
       // Prevents focus from escaping excalidraw tab
-      event.key === KEYS.ALT && event.preventDefault();
-      if (this.maybeHandleResize(pointerDownState, event)) {
+      if (event.key === KEYS.ALT) {
+        event.preventDefault();
+      }
+      if (this.selectionTool.maybeHandleResize(pointerDownState, event)) {
         return;
       }
       this.maybeDragNewGenericElement(pointerDownState, event);
@@ -9622,10 +9295,6 @@ class App extends React.Component<AppProps, AppState> {
         return;
       }
 
-      const lastPointerCoords =
-        this.previousPointerMoveCoords ?? pointerDownState.origin;
-      this.previousPointerMoveCoords = pointerCoords;
-
       // We need to initialize dragOffsetXY only after we've updated
       // `state.selectedElementIds` on pointerDown. Doing it here in pointerMove
       // event handler should hopefully ensure we're already working with
@@ -9674,10 +9343,7 @@ class App extends React.Component<AppProps, AppState> {
       if (pointerDownState.resize.isResizing) {
         pointerDownState.lastCoords.x = pointerCoords.x;
         pointerDownState.lastCoords.y = pointerCoords.y;
-        if (this.maybeHandleCrop(pointerDownState, event)) {
-          return true;
-        }
-        if (this.maybeHandleResize(pointerDownState, event)) {
+        if (this.selectionTool.maybeHandleResize(pointerDownState, event)) {
           return true;
         }
       }
@@ -9830,6 +9496,10 @@ class App extends React.Component<AppProps, AppState> {
                 newState.selectedLinearElement?.initialState?.altFocusPoint
             ) {
               this.setState(newState);
+            } else if (element && this.state.newElement?.id === element.id) {
+              // a new linear element is mutated without informing the scene,
+              // so nothing else re-renders it on the new element canvas
+              this.triggerRender();
             }
 
             return;
@@ -9837,249 +9507,15 @@ class App extends React.Component<AppProps, AppState> {
         }
       }
 
-      const hasHitASelectedElement = pointerDownState.hit.allHitElements.some(
-        (element) => this.isASelectedElement(element),
-      );
-
-      const isSelectingPointsInLineEditor =
-        this.state.selectedLinearElement?.isEditing &&
-        event.shiftKey &&
-        this.state.selectedLinearElement.elementId ===
-          pointerDownState.hit.element?.id;
-
       if (
-        (hasHitASelectedElement ||
-          pointerDownState.hit.hasHitCommonBoundingBoxOfSelectedElements) &&
-        !isSelectingPointsInLineEditor &&
-        !pointerDownState.drag.blockDragging
+        this.selectionTool.handleSelectionDragOnPointerMove(
+          event,
+          pointerDownState,
+          pointerCoords,
+          elementsMap,
+        )
       ) {
-        const selectedElements = this.scene.getSelectedElements(this.state);
-        if (
-          selectedElements.length > 0 &&
-          selectedElements.every((element) => element.locked)
-        ) {
-          return;
-        }
-
-        const selectedElementsHasAFrame = selectedElements.some((e) =>
-          isFrameLikeElement(e),
-        );
-        const frameToHighlight = selectedElementsHasAFrame
-          ? null
-          : this.getTopLayerFrameAtSceneCoords(pointerCoords, {
-              currentFrameId: getCommonFrameId(selectedElements),
-              excludeElementIds: this.state.selectedElementIds,
-            });
-        // Only update the state if there is a difference
-        this.updateFrameToHighlight(frameToHighlight);
-
-        // Marking that click was used for dragging to check
-        // if elements should be deselected on pointerup
-        pointerDownState.drag.hasOccurred = true;
-
-        // prevent immediate dragging during lasso selection to avoid element displacement
-        // only allow dragging if we're not in the middle of lasso selection
-        // (on mobile, allow dragging if we hit an element)
-        if (
-          this.state.activeTool.type === "lasso" &&
-          this.lassoTrail.hasCurrentTrail &&
-          !(
-            this.editorInterface.formFactor !== "desktop" &&
-            pointerDownState.hit.element
-          ) &&
-          !this.state.activeTool.fromSelection
-        ) {
-          return;
-        }
-
-        // Clear lasso trail when starting to drag selected elements with lasso tool
-        // Only clear if we're actually dragging (not during lasso selection)
-        if (
-          this.state.activeTool.type === "lasso" &&
-          selectedElements.length > 0 &&
-          pointerDownState.drag.hasOccurred &&
-          !this.state.activeTool.fromSelection
-        ) {
-          this.lassoTrail.endPath();
-        }
-
-        // prevent dragging even if we're no longer holding cmd/ctrl otherwise
-        // it would have weird results (stuff jumping all over the screen)
-        // Checking for editingTextElement to avoid jump while editing on mobile #6503
-        if (
-          selectedElements.length > 0 &&
-          !pointerDownState.withCmdOrCtrl &&
-          !this.state.editingTextElement &&
-          this.state.activeEmbeddable?.state !== "active"
-        ) {
-          const dragOffset = {
-            x: pointerCoords.x - pointerDownState.drag.origin.x,
-            y: pointerCoords.y - pointerDownState.drag.origin.y,
-          };
-
-          const originalElements = [
-            ...pointerDownState.originalElements.values(),
-          ];
-
-          // We only drag in one direction if shift is pressed
-          const lockDirection = event.shiftKey;
-
-          if (lockDirection) {
-            const distanceX = Math.abs(dragOffset.x);
-            const distanceY = Math.abs(dragOffset.y);
-
-            const lockX = lockDirection && distanceX < distanceY;
-            const lockY = lockDirection && distanceX > distanceY;
-
-            if (lockX) {
-              dragOffset.x = 0;
-            }
-
-            if (lockY) {
-              dragOffset.y = 0;
-            }
-          }
-
-          // #region move crop region
-          if (this.state.croppingElementId) {
-            const croppingElement = this.scene
-              .getNonDeletedElementsMap()
-              .get(this.state.croppingElementId);
-
-            if (
-              croppingElement &&
-              isImageElement(croppingElement) &&
-              croppingElement.crop !== null &&
-              pointerDownState.hit.element === croppingElement
-            ) {
-              const crop = croppingElement.crop;
-              const image =
-                isInitializedImageElement(croppingElement) &&
-                this.imageCache.get(croppingElement.fileId)?.image;
-
-              if (image && !(image instanceof Promise)) {
-                const uncroppedSize =
-                  getUncroppedWidthAndHeight(croppingElement);
-                const instantDragOffset = vector(
-                  pointerCoords.x - lastPointerCoords.x,
-                  pointerCoords.y - lastPointerCoords.y,
-                );
-
-                // to reduce cursor:image drift, we need to take into account
-                // the canvas image element scaling so we can accurately
-                // track the pixels on movement
-                instantDragOffset[0] *=
-                  image.naturalWidth / uncroppedSize.width;
-                instantDragOffset[1] *=
-                  image.naturalHeight / uncroppedSize.height;
-
-                const [x1, y1, x2, y2, cx, cy] = getElementAbsoluteCoords(
-                  croppingElement,
-                  elementsMap,
-                );
-
-                const topLeft = vectorFromPoint(
-                  pointRotateRads(
-                    pointFrom(x1, y1),
-                    pointFrom(cx, cy),
-                    croppingElement.angle,
-                  ),
-                );
-                const topRight = vectorFromPoint(
-                  pointRotateRads(
-                    pointFrom(x2, y1),
-                    pointFrom(cx, cy),
-                    croppingElement.angle,
-                  ),
-                );
-                const bottomLeft = vectorFromPoint(
-                  pointRotateRads(
-                    pointFrom(x1, y2),
-                    pointFrom(cx, cy),
-                    croppingElement.angle,
-                  ),
-                );
-                const topEdge = vectorNormalize(
-                  vectorSubtract(topRight, topLeft),
-                );
-                const leftEdge = vectorNormalize(
-                  vectorSubtract(bottomLeft, topLeft),
-                );
-
-                // project instantDrafOffset onto leftEdge and topEdge to decompose
-                const offsetVector = vector(
-                  vectorDot(instantDragOffset, topEdge),
-                  vectorDot(instantDragOffset, leftEdge),
-                );
-
-                const nextCrop = {
-                  ...crop,
-                  x: clamp(
-                    crop.x -
-                      offsetVector[0] * Math.sign(croppingElement.scale[0]),
-                    0,
-                    image.naturalWidth - crop.width,
-                  ),
-                  y: clamp(
-                    crop.y -
-                      offsetVector[1] * Math.sign(croppingElement.scale[1]),
-                    0,
-                    image.naturalHeight - crop.height,
-                  ),
-                };
-
-                this.scene.mutateElement(croppingElement, {
-                  crop: nextCrop,
-                });
-
-                return;
-              }
-            }
-          }
-
-          // Snap cache *must* be synchronously popuplated before initial drag,
-          // otherwise the first drag even will not snap, causing a jump before
-          // it snaps to its position if previously snapped already.
-          this.maybeCacheVisibleGaps(event, selectedElements);
-          this.maybeCacheReferenceSnapPoints(event, selectedElements);
-
-          const { snapOffset, snapLines } = snapDraggedElements(
-            originalElements,
-            dragOffset,
-            this,
-            event,
-            this.scene.getNonDeletedElementsMap(),
-          );
-
-          this.setState({ snapLines });
-
-          // when we're editing the name of a frame, we want the user to be
-          // able to select and interact with the text input
-          if (!this.state.editingFrame) {
-            dragSelectedElements(
-              pointerDownState,
-              selectedElements,
-              dragOffset,
-              this.scene,
-              snapOffset,
-              event[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
-            );
-          }
-
-          this.setState({
-            selectedElementsAreBeingDragged: true,
-            // element is being dragged and selectionElement that was created on pointer down
-            // should be removed
-            selectionElement: null,
-          });
-
-          // We duplicate the selected element if alt is pressed on pointer move
-          if (event.altKey && !pointerDownState.hit.hasBeenDuplicated) {
-            this.duplicate.duplicateDraggedSelection(pointerDownState, event);
-          }
-
-          return;
-        }
+        return;
       }
 
       if (this.state.selectionElement) {
@@ -10090,9 +9526,21 @@ class App extends React.Component<AppProps, AppState> {
             { type: "lasso", fromSelection: true },
             { keepSelection: event.shiftKey },
           );
-          this.lassoTrail.startPath(
-            pointerDownState.origin.x,
-            pointerDownState.origin.y,
+          // the box goes: collaborators are told of the lasso alone
+          this.selectionBoxOrigin = null;
+          // a lasso started as the button went down (Ctrl+Alt on an element)
+          // goes on from there
+          if (!this.lassoTrail.hasCurrentTrail) {
+            this.lassoTrail.startPath(
+              pointerDownState.origin.x,
+              pointerDownState.origin.y,
+              event.shiftKey,
+            );
+          }
+          // reaching the pointer now, as collaborators draw it
+          this.lassoTrail.addPointToPath(
+            pointerCoords.x,
+            pointerCoords.y,
             event.shiftKey,
           );
           this.setAppState({
@@ -10109,6 +9557,8 @@ class App extends React.Component<AppProps, AppState> {
           pointerDownState.lastCoords.y = pointerCoords.y;
           this.maybeDragNewGenericElement(pointerDownState, event);
           this.lassoTrail.endPath();
+          // the lasso went after the move told it: collaborators drop it now
+          this.rebroadcastPointer();
         } else {
           this.lassoTrail.addPointToPath(
             pointerCoords.x,
@@ -10214,111 +9664,11 @@ class App extends React.Component<AppProps, AppState> {
         }
       }
 
-      if (this.state.activeTool.type === "selection") {
-        pointerDownState.boxSelection.hasOccurred = true;
-
-        const elements = this.scene.getNonDeletedElements();
-
-        // box-select line editor points
-        if (this.state.selectedLinearElement?.isEditing) {
-          LinearElementEditor.handleBoxSelection(
-            event,
-            this.state,
-            this.setState.bind(this),
-            this.scene.getNonDeletedElementsMap(),
-          );
-          // regular box-select
-        } else {
-          let shouldReuseSelection = true;
-
-          if (!event.shiftKey && isSomeElementSelected(elements, this.state)) {
-            if (
-              pointerDownState.withCmdOrCtrl &&
-              pointerDownState.hit.element
-            ) {
-              this.setState((prevState) =>
-                selectGroupsForSelectedElements(
-                  {
-                    ...prevState,
-                    selectedElementIds: {
-                      [pointerDownState.hit.element!.id]: true,
-                    },
-                  },
-                  this.scene.getNonDeletedElements(),
-                  prevState,
-                  this,
-                ),
-              );
-            } else {
-              shouldReuseSelection = false;
-            }
-          }
-          const elementsWithinSelection = this.state.selectionElement
-            ? getElementsWithinSelection(
-                elements,
-                this.state.selectionElement,
-                this.scene.getNonDeletedElementsMap(),
-                false,
-                this.state.boxSelectionMode,
-              )
-            : [];
-
-          this.setState((prevState) => {
-            const nextSelectedElementIds = {
-              ...(shouldReuseSelection && prevState.selectedElementIds),
-              ...elementsWithinSelection.reduce(
-                (acc: Record<ExcalidrawElement["id"], true>, element) => {
-                  acc[element.id] = true;
-                  return acc;
-                },
-                {},
-              ),
-            };
-
-            if (pointerDownState.hit.element) {
-              // if using ctrl/cmd, select the hitElement only if we
-              // haven't box-selected anything else
-              if (!elementsWithinSelection.length) {
-                nextSelectedElementIds[pointerDownState.hit.element.id] = true;
-              } else {
-                delete nextSelectedElementIds[pointerDownState.hit.element.id];
-              }
-            }
-
-            prevState = !shouldReuseSelection
-              ? { ...prevState, selectedGroupIds: {}, editingGroupId: null }
-              : prevState;
-
-            return {
-              ...selectGroupsForSelectedElements(
-                {
-                  editingGroupId: prevState.editingGroupId,
-                  selectedElementIds: nextSelectedElementIds,
-                },
-                this.scene.getNonDeletedElements(),
-                prevState,
-                this,
-              ),
-              // select linear element only when we haven't box-selected anything else
-              selectedLinearElement:
-                elementsWithinSelection.length === 1 &&
-                isLinearElement(elementsWithinSelection[0])
-                  ? new LinearElementEditor(
-                      elementsWithinSelection[0],
-                      this.scene.getNonDeletedElementsMap(),
-                    )
-                  : null,
-              showHyperlinkPopup:
-                elementsWithinSelection.length === 1 &&
-                (elementsWithinSelection[0].link ||
-                  isEmbeddableElement(elementsWithinSelection[0]))
-                  ? "info"
-                  : false,
-            };
-          });
-        }
-      }
-    });
+      this.selectionTool.handleBoxSelectionOnPointerMove(
+        event,
+        pointerDownState,
+      );
+    }, this.ownerWindow);
   }
 
   // Returns whether the pointer move happened over either scrollbar
@@ -10417,7 +9767,6 @@ class App extends React.Component<AppProps, AppState> {
 
       // just in case, tool changes mid drag, always clean up
       this.lassoTrail.endPath();
-      this.previousPointerMoveCoords = null;
 
       SnapCache.setReferenceSnapPoints(null);
       SnapCache.setVisibleGaps(null);
@@ -10492,7 +9841,9 @@ class App extends React.Component<AppProps, AppState> {
             .map((e) => elementsMap.get(e.id))
             .filter((e) => isElbowArrow(e))
             .forEach((e) => {
-              !!e && this.scene.mutateElement(e, {});
+              if (e) {
+                this.scene.mutateElement(e, {});
+              }
             });
         }
       }
@@ -10754,6 +10105,7 @@ class App extends React.Component<AppProps, AppState> {
             fontFamily: newElement.fontFamily,
           }),
           newElement.lineHeight,
+          this.renderEnvironment,
         );
 
         if (newElement.width < minWidth) {
@@ -10907,8 +10259,6 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (pointerDownState.drag.hasOccurred) {
-        const sceneCoords = viewportCoordsToSceneCoords(childEvent, this.state);
-
         // when editing the points of a linear element, we check if the
         // linear element still is in the frame afterwards
         // if not, the linear element will be removed from its frame (if any)
@@ -10947,95 +10297,7 @@ class App extends React.Component<AppProps, AppState> {
             }
           }
         } else {
-          // update the relationships between selected elements and frames
-          const selectedElements = this.scene.getSelectedElements(this.state);
-          const topLayerFrame = this.getTopLayerFrameAtSceneCoords(
-            sceneCoords,
-            {
-              currentFrameId: getCommonFrameId(selectedElements),
-              excludeElementIds: this.state.selectedElementIds,
-            },
-          );
-          let nextElements = this.scene.getElementsMapIncludingDeleted();
-
-          const updateGroupIdsAfterEditingGroup = (
-            elements: ExcalidrawElement[],
-          ) => {
-            if (elements.length > 0) {
-              for (const element of elements) {
-                const index = element.groupIds.indexOf(
-                  this.state.editingGroupId!,
-                );
-
-                this.scene.mutateElement(
-                  element,
-                  {
-                    groupIds: element.groupIds.slice(0, index),
-                  },
-                  { informMutation: false, isDragging: false },
-                );
-              }
-
-              nextElements.forEach((element) => {
-                if (
-                  element.groupIds.length &&
-                  getElementsInGroup(
-                    nextElements,
-                    element.groupIds[element.groupIds.length - 1],
-                  ).length < 2
-                ) {
-                  this.scene.mutateElement(
-                    element,
-                    {
-                      groupIds: [],
-                    },
-                    { informMutation: false, isDragging: false },
-                  );
-                }
-              });
-
-              this.setState({
-                editingGroupId: null,
-              });
-            }
-          };
-
-          if (
-            topLayerFrame &&
-            !this.state.selectedElementIds[topLayerFrame.id]
-          ) {
-            const elementsToAdd = selectedElements.filter((element) =>
-              isElementInFrame(element, nextElements, this.state),
-            );
-
-            if (this.state.editingGroupId) {
-              updateGroupIdsAfterEditingGroup(elementsToAdd);
-            }
-
-            nextElements = addElementsToFrame(
-              nextElements,
-              elementsToAdd,
-              topLayerFrame,
-            );
-          } else if (!topLayerFrame) {
-            if (this.state.editingGroupId) {
-              const elementsToRemove = selectedElements.filter(
-                (element) =>
-                  element.frameId &&
-                  !isElementInFrame(element, nextElements, this.state),
-              );
-
-              updateGroupIdsAfterEditingGroup(elementsToRemove);
-            }
-          }
-
-          nextElements = updateFrameMembershipOfSelectedElements(
-            nextElements,
-            this.state,
-            this,
-          );
-
-          this.scene.replaceAllElements(nextElements);
+          this.selectionTool.handleSelectionDragOnPointerUp(childEvent);
         }
       }
 
@@ -11107,8 +10369,10 @@ class App extends React.Component<AppProps, AppState> {
         !croppingElementId ||
         // in the cropping mode
         (croppingElementId &&
-          // not cropping and no hit element
-          ((!hitElement && !isCropping) ||
+          // not cropping, nor clicking a crop handle, and no hit element
+          ((!hitElement &&
+            !isCropping &&
+            !pointerDownState.resize.handleType) ||
             // hitting something else
             (hitElement && hitElement.id !== croppingElementId)))
       ) {
@@ -11149,213 +10413,12 @@ class App extends React.Component<AppProps, AppState> {
       }
 
       if (
-        hitElement &&
-        !pointerDownState.drag.hasOccurred &&
-        !pointerDownState.hit.wasAddedToSelection &&
-        // if we're editing a line, pointerup shouldn't switch selection if
-        // box selected
-        (!this.state.selectedLinearElement?.isEditing ||
-          !pointerDownState.boxSelection.hasOccurred) &&
-        // hitElement can be set when alt + ctrl to toggle lasso and we will
-        // just respect the selected elements from lasso instead
-        this.state.activeTool.type !== "lasso"
+        this.selectionTool.handleSelectionOnPointerUp(
+          childEvent,
+          pointerDownState,
+          elementsMap,
+        )
       ) {
-        // when inside line editor, shift selects points instead
-        if (
-          childEvent.shiftKey &&
-          !this.state.selectedLinearElement?.isEditing
-        ) {
-          if (this.state.selectedElementIds[hitElement.id]) {
-            if (isSelectedViaGroup(this.state, hitElement)) {
-              this.setState((_prevState) => {
-                const nextSelectedElementIds = {
-                  ..._prevState.selectedElementIds,
-                };
-
-                // We want to unselect all groups hitElement is part of
-                // as well as all elements that are part of the groups
-                // hitElement is part of
-                for (const groupedElement of hitElement.groupIds.flatMap(
-                  (groupId) =>
-                    getElementsInGroup(
-                      this.scene.getNonDeletedElements(),
-                      groupId,
-                    ),
-                )) {
-                  delete nextSelectedElementIds[groupedElement.id];
-                }
-
-                return {
-                  selectedGroupIds: {
-                    ..._prevState.selectedElementIds,
-                    ...hitElement.groupIds
-                      .map((gId) => ({ [gId]: false }))
-                      .reduce((prev, acc) => ({ ...prev, ...acc }), {}),
-                  },
-                  selectedElementIds: makeNextSelectedElementIds(
-                    nextSelectedElementIds,
-                    _prevState,
-                  ),
-                };
-              });
-              // if not dragging a linear element point (outside editor)
-            } else if (!this.state.selectedLinearElement?.isDragging) {
-              // remove element from selection while
-              // keeping prev elements selected
-
-              this.setState((prevState) => {
-                const newSelectedElementIds = {
-                  ...prevState.selectedElementIds,
-                };
-                delete newSelectedElementIds[hitElement!.id];
-                const newSelectedElements = getSelectedElements(
-                  this.scene.getNonDeletedElements(),
-                  { selectedElementIds: newSelectedElementIds },
-                );
-
-                return {
-                  ...selectGroupsForSelectedElements(
-                    {
-                      editingGroupId: prevState.editingGroupId,
-                      selectedElementIds: newSelectedElementIds,
-                    },
-                    this.scene.getNonDeletedElements(),
-                    prevState,
-                    this,
-                  ),
-                  // set selectedLinearElement only if thats the only element selected
-                  selectedLinearElement:
-                    newSelectedElements.length === 1 &&
-                    isLinearElement(newSelectedElements[0])
-                      ? new LinearElementEditor(
-                          newSelectedElements[0],
-                          this.scene.getNonDeletedElementsMap(),
-                        )
-                      : prevState.selectedLinearElement,
-                };
-              });
-            }
-          } else if (
-            hitElement.frameId &&
-            this.state.selectedElementIds[hitElement.frameId]
-          ) {
-            // when hitElement is part of a selected frame, deselect the frame
-            // to avoid frame and containing elements selected simultaneously
-            this.setState((prevState) => {
-              const nextSelectedElementIds: {
-                [id: string]: true;
-              } = {
-                ...prevState.selectedElementIds,
-                [hitElement.id]: true,
-              };
-              // deselect the frame
-              delete nextSelectedElementIds[hitElement.frameId!];
-
-              // deselect groups containing the frame
-              (this.scene.getElement(hitElement.frameId!)?.groupIds ?? [])
-                .flatMap((gid) =>
-                  getElementsInGroup(this.scene.getNonDeletedElements(), gid),
-                )
-                .forEach((element) => {
-                  delete nextSelectedElementIds[element.id];
-                });
-
-              return {
-                ...selectGroupsForSelectedElements(
-                  {
-                    editingGroupId: prevState.editingGroupId,
-                    selectedElementIds: nextSelectedElementIds,
-                  },
-                  this.scene.getNonDeletedElements(),
-                  prevState,
-                  this,
-                ),
-                showHyperlinkPopup:
-                  hitElement.link || isEmbeddableElement(hitElement)
-                    ? "info"
-                    : false,
-              };
-            });
-          } else {
-            // add element to selection while keeping prev elements selected
-            this.setState((_prevState) => ({
-              selectedElementIds: makeNextSelectedElementIds(
-                {
-                  ..._prevState.selectedElementIds,
-                  [hitElement!.id]: true,
-                },
-                _prevState,
-              ),
-            }));
-          }
-        } else {
-          this.setState((prevState) => ({
-            ...selectGroupsForSelectedElements(
-              {
-                editingGroupId: prevState.editingGroupId,
-                selectedElementIds: { [hitElement.id]: true },
-              },
-              this.scene.getNonDeletedElements(),
-              prevState,
-              this,
-            ),
-            selectedLinearElement:
-              isLinearElement(hitElement) &&
-              // Don't set `selectedLinearElement` if its same as the hitElement, this is mainly to prevent resetting the `hoverPointIndex` to -1.
-              // Future we should update the API to take care of setting the correct `hoverPointIndex` when initialized
-              prevState.selectedLinearElement?.elementId !== hitElement.id
-                ? new LinearElementEditor(
-                    hitElement,
-                    this.scene.getNonDeletedElementsMap(),
-                  )
-                : prevState.selectedLinearElement,
-          }));
-        }
-      }
-
-      if (
-        // do not clear selection if lasso is active
-        this.state.activeTool.type !== "lasso" &&
-        // not elbow midpoint dragged
-        !(hitElement && isElbowArrow(hitElement)) &&
-        // not dragged
-        !pointerDownState.drag.hasOccurred &&
-        // not resized
-        !this.state.isResizing &&
-        // only hitting the bounding box of the previous hit element
-        ((hitElement &&
-          hitElementBoundingBoxOnly(
-            {
-              point: pointFrom(
-                pointerDownState.origin.x,
-                pointerDownState.origin.y,
-              ),
-              element: hitElement,
-              elementsMap,
-              threshold: this.getElementHitThreshold(hitElement),
-              frameNameBound: isFrameLikeElement(hitElement)
-                ? this.frameNameBoundsCache.get(hitElement)
-                : null,
-            },
-            elementsMap,
-          )) ||
-          (!hitElement &&
-            pointerDownState.hit.hasHitCommonBoundingBoxOfSelectedElements))
-      ) {
-        if (this.state.selectedLinearElement?.isEditing) {
-          // Exit editing mode but keep the element selected
-          this.actionManager.executeAction(actionToggleLinearEditor);
-        } else {
-          // Deselect selected elements
-          this.setState({
-            selectedElementIds: makeNextSelectedElementIds({}, this.state),
-            selectedGroupIds: {},
-            editingGroupId: null,
-            activeEmbeddable: null,
-          });
-        }
-        // reset cursor
-        this.cursor.set(CURSOR_TYPE.AUTO);
         return;
       }
 
@@ -11479,7 +10542,7 @@ class App extends React.Component<AppProps, AppState> {
           // reset once the tool revert has settled
           () => {
             this.cursor.reset();
-            this.cursor.refreshHover();
+            this.cursor.refreshHover(childEvent);
           },
         );
       } else {
@@ -11488,7 +10551,7 @@ class App extends React.Component<AppProps, AppState> {
             newElement: null,
             suggestedBinding: null,
           },
-          () => this.cursor.refreshHover(),
+          () => this.cursor.refreshHover(childEvent),
         );
       }
     });
@@ -11804,6 +10867,7 @@ class App extends React.Component<AppProps, AppState> {
       imageCache: this.imageCache,
       fileIds: elements.map((element) => element.fileId),
       files,
+      createImage: () => this.renderEnvironment.createImage(),
     });
 
     if (erroredFiles.size) {
@@ -11843,14 +10907,7 @@ class App extends React.Component<AppProps, AppState> {
         files,
       );
 
-      if (updatedFiles.size) {
-        for (const element of uncachedImageElements) {
-          if (updatedFiles.has(element.fileId)) {
-            ShapeCache.delete(element);
-          }
-        }
-      }
-
+      // the renderer draws the placeholders of these again with their image
       if (updatedFiles.size) {
         this.scene.triggerUpdate();
       }
@@ -11862,28 +10919,6 @@ class App extends React.Component<AppProps, AppState> {
   private scheduleImageRefresh = throttle(() => {
     this.addNewImagesToImageCache();
   }, IMAGE_RENDER_TIMEOUT);
-
-  private clearSelection(hitElement: ExcalidrawElement | null): void {
-    this.setState((prevState) => ({
-      selectedElementIds: makeNextSelectedElementIds({}, prevState),
-      activeEmbeddable: null,
-      selectedGroupIds: {},
-      // Continue editing the same group if the user selected a different
-      // element from it
-      editingGroupId:
-        prevState.editingGroupId &&
-        hitElement != null &&
-        isElementInGroup(hitElement, prevState.editingGroupId)
-          ? prevState.editingGroupId
-          : null,
-    }));
-    this.setState({
-      selectedElementIds: makeNextSelectedElementIds({}, this.state),
-      activeEmbeddable: null,
-      previousSelectedElementIds: this.state.selectedElementIds,
-      selectedLinearElement: null,
-    });
-  }
 
   private handleInteractiveCanvasRef = (canvas: HTMLCanvasElement | null) => {
     // canvas is null when unmounting
@@ -12201,6 +11236,8 @@ class App extends React.Component<AppProps, AppState> {
             isLoading: false,
           },
           replaceFiles: true,
+          // a dropped scene's custom fonts are resolved by no one else
+          loadFonts: true,
           captureUpdate: CaptureUpdateAction.IMMEDIATELY,
         });
         return true;
@@ -12219,111 +11256,6 @@ class App extends React.Component<AppProps, AppState> {
     } catch (error: any) {
       this.setState({ isLoading: false, errorMessage: error.message });
     }
-  };
-
-  private handleCanvasContextMenu = (
-    event: React.MouseEvent<HTMLElement | HTMLCanvasElement>,
-  ) => {
-    // Always suppress the native menu over the canvas.
-    event.preventDefault();
-    // a secondary-button press is a pan session: this event is not a click
-    // when it comes with the press (macOS and Linux fire it on mousedown,
-    // and the session opens the menu on release if no drag follows), nor
-    // when it follows a release that was a drag
-    if (this.pan.consumesContextMenuEvent()) {
-      return;
-    }
-    this.openContextMenu({
-      clientX: event.clientX,
-      clientY: event.clientY,
-      button: event.button,
-      pointerType:
-        "pointerType" in event.nativeEvent
-          ? (event.nativeEvent as PointerEvent).pointerType
-          : undefined,
-    });
-  };
-
-  /** opens the context menu for the element under the pointer, or the canvas */
-  public openContextMenu = (pointer: {
-    clientX: number;
-    clientY: number;
-    button?: number;
-    pointerType?: string;
-  }) => {
-    // In non-interactive mode there is no menu, so the native one cannot be
-    // mistaken for Excalidraw's own.
-    if (!this.isInteractionEnabled()) {
-      return;
-    }
-
-    // a context menu during a press (touch long-press) means the user is
-    // not committing a bucket click
-    this.bucketFill.cancel();
-
-    if (
-      (pointer.pointerType === "touch" ||
-        (pointer.pointerType === "pen" &&
-          // always allow if user uses a pen secondary button
-          pointer.button !== POINTER_BUTTON.SECONDARY)) &&
-      this.state.activeTool.type !== this.state.preferredSelectionTool.type
-    ) {
-      return;
-    }
-
-    const { x, y } = viewportCoordsToSceneCoords(pointer, this.state);
-    const element = this.getElementAtPosition(x, y, {
-      preferSelected: true,
-      includeLockedElements: true,
-    });
-
-    const selectedElements = this.scene.getSelectedElements(this.state);
-    const isHittingCommonBoundBox =
-      this.isHittingCommonBoundingBoxOfSelectedElements(
-        { x, y },
-        selectedElements,
-      );
-
-    const type = element || isHittingCommonBoundBox ? "element" : "canvas";
-
-    const container = this.excalidrawContainerRef.current!;
-    const { top: offsetTop, left: offsetLeft } =
-      container.getBoundingClientRect();
-    const left = pointer.clientX - offsetLeft;
-    const top = pointer.clientY - offsetTop;
-
-    trackEvent("contextMenu", "openContextMenu", type);
-
-    this.setState(
-      {
-        ...(element && !this.state.selectedElementIds[element.id]
-          ? {
-              ...this.state,
-              ...selectGroupsForSelectedElements(
-                {
-                  editingGroupId: this.state.editingGroupId,
-                  selectedElementIds: { [element.id]: true },
-                },
-                this.scene.getNonDeletedElements(),
-                this.state,
-                this,
-              ),
-              selectedLinearElement: isLinearElement(element)
-                ? new LinearElementEditor(
-                    element,
-                    this.scene.getNonDeletedElementsMap(),
-                  )
-                : null,
-            }
-          : this.state),
-        showHyperlinkPopup: false,
-      },
-      () => {
-        this.setState({
-          contextMenu: { top, left, items: this.getContextMenuItems(type) },
-        });
-      },
-    );
   };
 
   public maybeDragNewGenericElement = (
@@ -12351,8 +11283,18 @@ class App extends React.Component<AppProps, AppState> {
         shouldResizeFromCenter: false,
         scene: this.scene,
         zoom: this.state.zoom.value,
+        renderEnvironment: this.renderEnvironment,
         informMutation: false,
       });
+      if (
+        this.selectionBoxOrigin !== pointerDownState.origin &&
+        (selectionElement.width || selectionElement.height)
+      ) {
+        // the box shows from now on: collaborators are told at once, not
+        // with the next move
+        this.selectionBoxOrigin = pointerDownState.origin;
+        this.rebroadcastPointer();
+      }
       return;
     }
 
@@ -12424,6 +11366,7 @@ class App extends React.Component<AppProps, AppState> {
         shouldResizeFromCenter: shouldResizeFromCenter(event),
         zoom: this.state.zoom.value,
         scene: this.scene,
+        renderEnvironment: this.renderEnvironment,
         widthAspectRatio: aspectRatio,
         originOffset: this.state.originSnapOffset,
         informMutation,
@@ -12450,352 +11393,6 @@ class App extends React.Component<AppProps, AppState> {
     }
   };
 
-  private maybeHandleCrop = (
-    pointerDownState: PointerDownState,
-    event: MouseEvent | KeyboardEvent,
-  ): boolean => {
-    // to crop, we must already be in the cropping mode, where croppingElement has been set
-    if (!this.state.croppingElementId) {
-      return false;
-    }
-
-    const transformHandleType = pointerDownState.resize.handleType;
-    const pointerCoords = pointerDownState.lastCoords;
-    const [x, y] = getGridPoint(
-      pointerCoords.x - pointerDownState.resize.offset.x,
-      pointerCoords.y - pointerDownState.resize.offset.y,
-      event[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
-    );
-
-    const croppingElement = this.scene
-      .getNonDeletedElementsMap()
-      .get(this.state.croppingElementId);
-
-    if (
-      transformHandleType &&
-      croppingElement &&
-      isImageElement(croppingElement)
-    ) {
-      const croppingAtStateStart = pointerDownState.originalElements.get(
-        croppingElement.id,
-      );
-
-      const image =
-        isInitializedImageElement(croppingElement) &&
-        this.imageCache.get(croppingElement.fileId)?.image;
-
-      if (
-        croppingAtStateStart &&
-        isImageElement(croppingAtStateStart) &&
-        image &&
-        !(image instanceof Promise)
-      ) {
-        const [gridX, gridY] = getGridPoint(
-          pointerCoords.x,
-          pointerCoords.y,
-          event[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
-        );
-
-        const dragOffset = {
-          x: gridX - pointerDownState.originInGrid.x,
-          y: gridY - pointerDownState.originInGrid.y,
-        };
-
-        this.maybeCacheReferenceSnapPoints(event, [croppingElement]);
-
-        const { snapOffset, snapLines } = snapResizingElements(
-          [croppingElement],
-          [croppingAtStateStart],
-          this,
-          event,
-          dragOffset,
-          transformHandleType,
-        );
-
-        this.scene.mutateElement(
-          croppingElement,
-          cropElement(
-            croppingElement,
-            this.scene.getNonDeletedElementsMap(),
-            transformHandleType,
-            image.naturalWidth,
-            image.naturalHeight,
-            x + snapOffset.x,
-            y + snapOffset.y,
-            event.shiftKey
-              ? croppingAtStateStart.width / croppingAtStateStart.height
-              : undefined,
-          ),
-        );
-
-        updateBoundElements(croppingElement, this.scene);
-
-        this.setState({
-          isCropping: transformHandleType && transformHandleType !== "rotation",
-          snapLines,
-        });
-      }
-
-      return true;
-    }
-
-    return false;
-  };
-
-  private maybeHandleResize = (
-    pointerDownState: PointerDownState,
-    event: MouseEvent | KeyboardEvent,
-  ): boolean => {
-    const selectedElements = this.scene.getSelectedElements(this.state);
-    const selectedFrames = selectedElements.filter(isFrameLikeElement);
-
-    const transformHandleType = pointerDownState.resize.handleType;
-
-    if (
-      // Frames cannot be rotated.
-      (selectedFrames.length > 0 && transformHandleType === "rotation") ||
-      // Elbow arrows cannot be transformed (resized or rotated).
-      (selectedElements.length === 1 && isElbowArrow(selectedElements[0])) ||
-      // Do not resize when in crop mode
-      this.state.croppingElementId
-    ) {
-      return false;
-    }
-
-    this.activeResizeHandle =
-      transformHandleType && transformHandleType !== "rotation"
-        ? transformHandleType
-        : null;
-    this.setState({
-      // TODO: rename this state field to "isScaling" to distinguish
-      // it from the generic "isResizing" which includes scaling and
-      // rotating
-      isResizing: transformHandleType && transformHandleType !== "rotation",
-      isRotating: transformHandleType === "rotation",
-      activeEmbeddable: null,
-    });
-    const pointerCoords = pointerDownState.lastCoords;
-    let [resizeX, resizeY] = getGridPoint(
-      pointerCoords.x - pointerDownState.resize.offset.x,
-      pointerCoords.y - pointerDownState.resize.offset.y,
-      event[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
-    );
-
-    const frameElementsOffsetsMap = new Map<
-      string,
-      {
-        x: number;
-        y: number;
-      }
-    >();
-
-    selectedFrames.forEach((frame) => {
-      const elementsInFrame = getFrameChildren(
-        this.scene.getNonDeletedElements(),
-        frame.id,
-      );
-
-      elementsInFrame.forEach((element) => {
-        frameElementsOffsetsMap.set(frame.id + element.id, {
-          x: element.x - frame.x,
-          y: element.y - frame.y,
-        });
-      });
-    });
-
-    // check needed for avoiding flickering when a key gets pressed
-    // during dragging
-    if (!this.state.selectedElementsAreBeingDragged) {
-      const [gridX, gridY] = getGridPoint(
-        pointerCoords.x,
-        pointerCoords.y,
-        event[KEYS.CTRL_OR_CMD] ? null : this.getEffectiveGridSize(),
-      );
-
-      const dragOffset = {
-        x: gridX - pointerDownState.originInGrid.x,
-        y: gridY - pointerDownState.originInGrid.y,
-      };
-
-      const originalElements = [...pointerDownState.originalElements.values()];
-
-      this.maybeCacheReferenceSnapPoints(event, selectedElements);
-
-      const { snapOffset, snapLines } = snapResizingElements(
-        selectedElements,
-        getSelectedElements(originalElements, this.state),
-        this,
-        event,
-        dragOffset,
-        transformHandleType,
-      );
-
-      resizeX += snapOffset.x;
-      resizeY += snapOffset.y;
-
-      this.setState({
-        snapLines,
-      });
-    }
-
-    // images are proportional by default, and so is a sticky note's corner
-    // (its label's font ceiling scales with it); Shift frees them. A note's
-    // edges stay free by default — Shift constrains them like any shape.
-    const proportionalByDefault =
-      selectedElements.some((element) => isImageElement(element)) ||
-      (selectedElements.length === 1 &&
-        isStickyNoteElement(selectedElements[0]) &&
-        typeof transformHandleType === "string" &&
-        transformHandleType.length === 2);
-
-    if (
-      transformElements(
-        pointerDownState.originalElements,
-        transformHandleType,
-        selectedElements,
-        this.scene,
-        shouldRotateWithDiscreteAngle(event),
-        shouldResizeFromCenter(event),
-        proportionalByDefault
-          ? !shouldMaintainAspectRatio(event)
-          : shouldMaintainAspectRatio(event),
-        resizeX,
-        resizeY,
-        pointerDownState.resize.center.x,
-        pointerDownState.resize.center.y,
-      )
-    ) {
-      const elementsToHighlight = new Set<NonDeletedExcalidrawElement>();
-      selectedFrames.forEach((frame) => {
-        getElementsInResizingFrame(
-          this.scene.getNonDeletedElements(),
-          frame,
-          this.state,
-          this.scene.getNonDeletedElementsMap(),
-        ).forEach((element) => {
-          if (isNonDeletedElement(element)) {
-            elementsToHighlight.add(element);
-          } else {
-            // SAFETY: This should never happen, but log it just in case
-            console.error(
-              "[NONDELETED][INVARIANT] Skipped highlighting deleted element in resizing frame",
-            );
-          }
-        });
-      });
-
-      this.setState({
-        elementsToHighlight: [...elementsToHighlight],
-      });
-
-      return true;
-    }
-    return false;
-  };
-
-  private getContextMenuItems = (
-    type: "canvas" | "element",
-  ): ContextMenuItems => {
-    const options: ContextMenuItems = [];
-
-    options.push(actionCopyAsPng, actionCopyAsSvg);
-
-    // canvas contextMenu
-    // -------------------------------------------------------------------------
-
-    if (type === "canvas") {
-      if (this.state.viewModeEnabled) {
-        return [
-          ...options,
-          actionToggleGridMode,
-          actionToggleZenMode,
-          actionToggleViewMode,
-          actionToggleStats,
-        ];
-      }
-
-      return [
-        actionPaste,
-        CONTEXT_MENU_SEPARATOR,
-        actionCopyAsPng,
-        actionCopyAsSvg,
-        copyText,
-        CONTEXT_MENU_SEPARATOR,
-        actionSelectAll,
-        actionUnlockAllElements,
-        CONTEXT_MENU_SEPARATOR,
-        actionToggleGridMode,
-        actionToggleObjectsSnapMode,
-        actionToggleArrowBinding,
-        actionToggleMidpointSnapping,
-        actionToggleZenMode,
-        actionToggleViewMode,
-        actionToggleStats,
-      ];
-    }
-
-    // element contextMenu
-    // -------------------------------------------------------------------------
-
-    options.push(copyText);
-
-    if (this.state.viewModeEnabled) {
-      return [actionCopy, ...options];
-    }
-
-    const zIndexActions: ContextMenuItems =
-      this.editorInterface.formFactor === "desktop"
-        ? [
-            CONTEXT_MENU_SEPARATOR,
-            actionSendBackward,
-            actionBringForward,
-            actionSendToBack,
-            actionBringToFront,
-          ]
-        : [];
-
-    return [
-      CONTEXT_MENU_SEPARATOR,
-      actionCut,
-      actionCopy,
-      actionPaste,
-      CONTEXT_MENU_SEPARATOR,
-      actionSelectAllElementsInFrame,
-      actionRemoveAllElementsFromFrame,
-      actionWrapSelectionInFrame,
-      CONTEXT_MENU_SEPARATOR,
-      actionToggleCropEditor,
-      CONTEXT_MENU_SEPARATOR,
-      ...options,
-      CONTEXT_MENU_SEPARATOR,
-      actionCopyStyles,
-      actionPasteStyles,
-      CONTEXT_MENU_SEPARATOR,
-      actionGroup,
-      actionTextAutoResize,
-      actionUnbindText,
-      actionBindText,
-      actionWrapTextInContainer,
-      actionUngroup,
-      CONTEXT_MENU_SEPARATOR,
-      actionAddToLibrary,
-      ...zIndexActions,
-      CONTEXT_MENU_SEPARATOR,
-      actionFlipHorizontal,
-      actionFlipVertical,
-      CONTEXT_MENU_SEPARATOR,
-      actionToggleLinearEditor,
-      CONTEXT_MENU_SEPARATOR,
-      actionLink,
-      actionCopyElementLink,
-      CONTEXT_MENU_SEPARATOR,
-      actionDuplicateSelection,
-      actionToggleElementLock,
-      CONTEXT_MENU_SEPARATOR,
-      actionDeleteSelected,
-    ];
-  };
-
   public savePointer = (x: number, y: number, button: "up" | "down") => {
     // Pan teardown broadcasts once the viewport has settled. Updates during
     // the drag use a viewport that can lag behind the pointer and flicker.
@@ -12812,9 +11409,11 @@ class App extends React.Component<AppProps, AppState> {
     ) {
       return;
     }
-    if (!x || !y) {
+    // 0 is a coordinate too: the pointer let go on the viewport's edge
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
       return;
     }
+    this.lastSavedPointer = { x, y, button };
     const { x: sceneX, y: sceneY } = viewportCoordsToSceneCoords(
       { clientX: x, clientY: y },
       this.state,
@@ -12830,11 +11429,38 @@ class App extends React.Component<AppProps, AppState> {
       tool: this.state.activeTool.type === "laser" ? "laser" : "pointer",
     };
 
+    const lassoOrigin = this.lassoTrail.origin;
+    if (button === "down" && lassoOrigin) {
+      pointer.lassoOrigin = lassoOrigin;
+    }
+
+    const box = this.state.selectionElement;
+    if (
+      button === "down" &&
+      box &&
+      (box.width || box.height) &&
+      this.selectionBoxOrigin
+    ) {
+      pointer.selectionBoxOrigin = { ...this.selectionBoxOrigin };
+    }
+
     this.props.onPointerUpdate?.({
       pointer,
       button,
       pointersMap: gesture.pointers,
     });
+  };
+
+  /**
+   * Tells the pointer again, as last saved: a selection it draws started
+   * after the move saved it (the pointer is saved first), and collaborators
+   * would otherwise wait for the next move to see it.
+   */
+  public rebroadcastPointer = () => {
+    if (this.lastSavedPointer) {
+      const { x, y, button } = this.lastSavedPointer;
+      this.savePointer(x, y, button);
+    }
   };
 
   public resetShouldCacheIgnoreZoomDebounced = debounce(() => {
@@ -12879,7 +11505,9 @@ class App extends React.Component<AppProps, AppState> {
           offsetTop,
         },
         () => {
-          cb && cb();
+          if (cb) {
+            cb();
+          }
         },
       );
       // a smaller viewport may push the min zoom up / shrink the pan range
